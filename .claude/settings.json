@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(Get-Content c:\\\\Users\\\\daniv\\\\Desktop\\\\SmartVhod\\\\src\\\\types\\\\auth.ts -Tail 30)",
+      "PowerShell(npm run build)"
+    ]
+  }
+}
