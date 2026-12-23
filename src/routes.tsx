@@ -1,5 +1,5 @@
 import React from 'react'
-import { createBrowserRouter, RouterProvider, Navigate, Outlet } from 'react-router-dom'
+import { createHashRouter, RouterProvider, Navigate, Outlet } from 'react-router-dom'
 import { PageLayout, BlankLayout, AuthLayout } from './components/layout'
 import { useAuth } from './contexts/AuthContext'
 
@@ -99,7 +99,7 @@ function AuthPageLayout() {
   )
 }
 
-export const router = createBrowserRouter([
+export const router = createHashRouter([
   {
     path: '/login',
     element: (

@@ -1,0 +1,8 @@
+Fix GitHub Pages routing: add basename to React Router and SPA fallback
+
+- Add basename: import.meta.env.BASE_URL to createBrowserRouter in routes.tsx
+- Add public/404.html for GitHub Pages SPA fallback
+- Add route restoration script in index.html
+- Update index.html title and language to Bulgarian
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>

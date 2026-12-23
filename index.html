@@ -9,23 +9,5 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
-    <script>
-      // GitHub Pages SPA fallback handler
-      // Restores the route from the redirect query parameter
-      (function() {
-        var l = window.location;
-        if (l.search.includes('/?/')) {
-          var params = new URLSearchParams(l.search.slice(1));
-          var path = params.get('/?/');
-          if (path) {
-            // Replace the current history entry to clean up the URL
-            l.replace(
-              l.protocol + '//' + l.hostname + (l.port ? ':' + l.port : '') +
-              l.pathname + path.replace(/~and~/g, '&')
-            );
-          }
-        }
-      })();
-    </script>
   </body>
 </html>
