@@ -1,93 +1,61 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Plus, Search, FileText, CheckCircle, Clock } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Badge } from '@/components/ui/badge'
-import { useData } from '@/contexts/DataContext'
-import { useAuth } from '@/contexts/AuthContext'
+import { Plus } from 'lucide-react'
+import { BuildingFilter, FilterSelect } from '../components/common/filters'
+import { EmptyState, PageHeader, StatusBadge, Toolbar, usePagination } from '../components/common/page'
+import { Button } from '../components/ui/button'
+import { Card } from '../components/ui/card'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
+import { useData, useUser } from '../contexts/AuthContext'
+import { CHARGE_STATE, optionsOf } from '../lib/labels'
+import { assessmentTotals } from '../lib/selectors'
+import { formatCurrency, formatDate, formatPeriod } from '../lib/utils'
 
 export function Assessments() {
-  const { assessments, feeTypes, buildings } = useData()
-  const { role } = useAuth()
-  const [searchTerm, setSearchTerm] = useState('')
-  const canEdit = ['system_admin', 'property_manager'].includes(role || '')
-
-  const filteredAssessments = assessments.filter(a =>
-    a.period.includes(searchTerm) ||
-    buildings.find(b => b.id === a.buildingId)?.name.toLowerCase().includes(searchTerm.toLowerCase())
-  )
-
-  const getFeeTypeName = (id: string) => feeTypes.find(ft => ft.id === id)?.name || id
-  const getBuildingName = (id: string) => buildings.find(b => b.id === id)?.name || id
+  const data = useData()
+  const { canEdit } = useUser()
+  const [building, setBuilding] = useState('')
+  const [fee, setFee] = useState('')
+  const [period, setPeriod] = useState('')
+  const [state, setState] = useState('')
+  const periods = [...new Set(data.assessments.map((a) => a.period))].sort().reverse()
+  const rows = data.assessments
+    .filter((a) => (!building || a.buildingId === building) && (!fee || a.feeTypeId === fee) && (!period || a.period === period))
+    .map((assessment) => ({ assessment, totals: assessmentTotals(data, data.ledger, assessment) }))
+    .filter((r) => !state || r.totals.state === state)
+    .sort((a, b) => b.assessment.period.localeCompare(a.assessment.period) || a.assessment.feeTypeId.localeCompare(b.assessment.feeTypeId))
+  const page = usePagination(rows)
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Начисления</h1>
-          <p className="text-muted-foreground">Управление на месечни начисления и разпределения.</p>
-        </div>
-        {canEdit && (
-          <Button asChild>
-            <Link to="/assessments/new">
-              <Plus className="mr-2 h-4 w-4" /> Генериране на начисления
-            </Link>
-          </Button>
-        )}
-      </div>
-
+      <PageHeader title="Начисления" actions={canEdit('assessments') && <Button asChild><Link to="/assessments/new"><Plus /> Ново начисление</Link></Button>} />
+      <Toolbar>
+        <BuildingFilter value={building} onChange={setBuilding} />
+        <FilterSelect label="Такса" all="Всички такси" options={data.feeTypes.map((f) => ({ value: f.id, label: f.name }))} value={fee} onChange={setFee} />
+        <FilterSelect label="Период" all="Всички периоди" options={periods.map((p) => ({ value: p, label: formatPeriod(p) }))} value={period} onChange={setPeriod} />
+        <FilterSelect label="Статус" all="Всички статуси" options={optionsOf(CHARGE_STATE)} value={state} onChange={setState} />
+      </Toolbar>
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-4">
-          <CardTitle>История на начисленията</CardTitle>
-          <div className="relative">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="Период или сграда..."
-              className="pl-8 w-[250px]"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
-          </div>
-        </CardHeader>
-        <CardContent>
+        {rows.length === 0 ? <EmptyState title="Няма начисления, които отговарят на филтрите." /> : (
           <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Период</TableHead>
-                <TableHead>Сграда</TableHead>
-                <TableHead>Тип такса</TableHead>
-                <TableHead>Обща сума</TableHead>
-                <TableHead>Статус</TableHead>
-                <TableHead className="text-right">Действия</TableHead>
-              </TableRow>
-            </TableHeader>
+            <TableHeader><TableRow><TableHead>Такса</TableHead><TableHead>Период</TableHead><TableHead>Сграда</TableHead><TableHead>Падеж</TableHead><TableHead className="text-right">Начислено</TableHead><TableHead className="text-right">Платено</TableHead><TableHead className="text-right">Остава</TableHead><TableHead>Статус</TableHead></TableRow></TableHeader>
             <TableBody>
-              {filteredAssessments.map((a) => (
-                <TableRow key={a.id}>
-                  <TableCell className="font-medium">{a.period}</TableCell>
-                  <TableCell>{getBuildingName(a.buildingId)}</TableCell>
-                  <TableCell>{getFeeTypeName(a.feeTypeId)}</TableCell>
-                  <TableCell>{(a.totalAmount / 100).toFixed(2)} лв.</TableCell>
-                  <TableCell>
-                    <Badge variant={a.status === 'published' ? 'default' : 'secondary'}>
-                      {a.status === 'published' ? 'Публикувано' : 'Затворено'}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button variant="ghost" size="icon" asChild>
-                      <Link to={`/assessments/${a.id}`}>
-                        <FileText className="h-4 w-4" />
-                      </Link>
-                    </Button>
-                  </TableCell>
+              {page.rows.map(({ assessment, totals }) => (
+                <TableRow key={assessment.id}>
+                  <TableCell><Link to={`/assessments/${assessment.id}`} className="font-medium text-primary hover:underline">{data.feeTypes.find((f) => f.id === assessment.feeTypeId)?.name}</Link></TableCell>
+                  <TableCell className="whitespace-nowrap">{formatPeriod(assessment.period)}</TableCell>
+                  <TableCell>{data.buildings.find((b) => b.id === assessment.buildingId)?.name}</TableCell>
+                  <TableCell>{formatDate(assessment.dueDate)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatCurrency(totals.amount)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatCurrency(totals.paid)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatCurrency(totals.due)}</TableCell>
+                  <TableCell><StatusBadge status={CHARGE_STATE[totals.state]} /></TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
-        </CardContent>
+        )}
+        {page.pager}
       </Card>
     </div>
   )

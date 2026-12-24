@@ -1,6 +1,0 @@
-export { PageLayout } from './PageLayout'
-export { AuthLayout as BlankLayout } from './AuthLayout'
-export { AuthLayout } from './AuthLayout'
-export { Sidebar } from './Sidebar'
-export { Breadcrumbs } from './Breadcrumbs'
-export { TopBar } from './TopBar'

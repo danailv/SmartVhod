@@ -1,94 +1,66 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
-import { Plus, Search, FileText } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Badge } from '@/components/ui/badge'
-import { useData } from '@/contexts/DataContext'
-import { useAuth } from '@/contexts/AuthContext'
+import { Link, useSearchParams } from 'react-router-dom'
+import { Download, Plus } from 'lucide-react'
+import { BuildingFilter, FilterSelect } from '../components/common/filters'
+import { EmptyState, PageHeader, SearchInput, StatusBadge, Toolbar, usePagination } from '../components/common/page'
+import { Button } from '../components/ui/button'
+import { Card } from '../components/ui/card'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
+import { useData, useUser } from '../contexts/AuthContext'
+import { downloadCsv } from '../lib/export'
+import { EXPENSE_CATEGORY, EXPENSE_STATUS, optionsOf } from '../lib/labels'
+import { cn, formatCurrency, formatDate, matches, sum, today } from '../lib/utils'
 
 export function Expenses() {
-  const { expenses, suppliers, cashAccounts } = useData()
-  const { role } = useAuth()
-  const [searchTerm, setSearchTerm] = useState('')
-  const canEdit = ['system_admin', 'property_manager', 'cashier'].includes(role || '')
-
-  const filteredExpenses = expenses.filter(e =>
-    e.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    suppliers.find(s => s.id === e.supplierId)?.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    (e.supplierId && suppliers.find(s => s.id === e.supplierId)?.name.toLowerCase().includes(searchTerm.toLowerCase()))
-  )
-
-  const getSupplierName = (id?: string) => id ? suppliers.find(s => s.id === id)?.name || id : '—'
-  const getAccountName = (id: string) => cashAccounts.find(c => c.id === id)?.name || id
+  const { expenses, suppliers } = useData()
+  const { canEdit } = useUser()
+  const [params] = useSearchParams()
+  const [query, setQuery] = useState('')
+  const [building, setBuilding] = useState('')
+  const [category, setCategory] = useState('')
+  const [status, setStatus] = useState(params.get('status') ?? '')
+  const supplier = (id?: string) => suppliers.find((s) => s.id === id)?.name ?? ''
+  const rows = expenses
+    .filter((e) => matches(query, e.number, e.description, e.invoiceNumber, supplier(e.supplierId)) && (!building || e.buildingId === building) && (!category || e.category === category) && (!status || e.status === status))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.number.localeCompare(a.number))
+  const page = usePagination(rows)
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Разходи</h1>
-          <p className="text-muted-foreground">Списък с фактури и разходи за сгради.</p>
-        </div>
-        {canEdit && (
-          <Button asChild>
-            <Link to="/expenses/new">
-              <Plus className="mr-2 h-4 w-4" /> Нов разход
-            </Link>
-          </Button>
-        )}
-      </div>
-
+      <PageHeader
+        title="Разходи"
+        description={`Общо без анулираните: ${formatCurrency(sum(rows.filter((e) => e.status !== 'cancelled'), (e) => e.totalAmount))}`}
+        actions={<>
+          <Button variant="outline" disabled={!rows.length} onClick={() => downloadCsv(`razhodi-${today()}`, ['Номер', 'Дата', 'Описание', 'Вид', 'Доставчик', 'Фактура', 'Сума €', 'Статус'],
+            rows.map((e) => [e.number, formatDate(e.date), e.description, EXPENSE_CATEGORY[e.category], supplier(e.supplierId), e.invoiceNumber ?? '', e.totalAmount / 100, EXPENSE_STATUS[e.status].label]))}><Download /> Експорт</Button>
+          {canEdit('expenses') && <Button asChild><Link to="/expenses/new"><Plus /> Нов разход</Link></Button>}
+        </>}
+      />
+      <Toolbar>
+        <SearchInput value={query} onChange={setQuery} placeholder="Описание, фактура или доставчик" />
+        <BuildingFilter value={building} onChange={setBuilding} />
+        <FilterSelect label="Вид" all="Всички видове" options={optionsOf(EXPENSE_CATEGORY)} value={category} onChange={setCategory} />
+        <FilterSelect label="Статус" all="Всички статуси" options={optionsOf(EXPENSE_STATUS)} value={status} onChange={setStatus} />
+      </Toolbar>
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-4">
-          <CardTitle>История на разходите</CardTitle>
-          <div className="relative">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="Търсене..."
-              className="pl-8 w-[250px]"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
-          </div>
-        </CardHeader>
-        <CardContent>
+        {rows.length === 0 ? <EmptyState title="Няма разходи, които отговарят на филтрите." /> : (
           <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Дата</TableHead>
-                <TableHead>Сграда</TableHead>
-                <TableHead>Доставчик</TableHead>
-                <TableHead>Сума (лв.)</TableHead>
-                <TableHead>Сметка</TableHead>
-                <TableHead>Статус</TableHead>
-                <TableHead className="text-right">Действия</TableHead>
-              </TableRow>
-            </TableHeader>
+            <TableHeader><TableRow><TableHead>Номер</TableHead><TableHead>Описание</TableHead><TableHead>Вид</TableHead><TableHead>Дата</TableHead><TableHead>Срок</TableHead><TableHead className="text-right">Сума</TableHead><TableHead>Статус</TableHead></TableRow></TableHeader>
             <TableBody>
-              {filteredExpenses.map(e => (
+              {page.rows.map((e) => (
                 <TableRow key={e.id}>
-                  <TableCell>{e.date}</TableCell>
-                  <TableCell>{e.buildingId}</TableCell>
-                  <TableCell>{getSupplierName(e.supplierId)}</TableCell>
-                  <TableCell>{(e.totalAmount / 100).toFixed(2)}</TableCell>
-                  <TableCell>{getAccountName(e.cashAccountId)}</TableCell>
-                  <TableCell>
-                    <Badge variant={e.status === 'paid' ? 'default' : 'secondary'}>
-                      {e.status === 'paid' ? 'Платено' : 'Неплатено'}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button variant="ghost" size="icon" asChild>
-                      <Link to={`/expenses/${e.id}`}> <FileText className="h-4 w-4" /> </Link>
-                    </Button>
-                  </TableCell>
+                  <TableCell><Link to={`/expenses/${e.id}`} className="whitespace-nowrap font-medium text-primary hover:underline">{e.number}</Link></TableCell>
+                  <TableCell>{e.description}<span className="block text-xs text-muted-foreground">{supplier(e.supplierId)}</span></TableCell>
+                  <TableCell>{EXPENSE_CATEGORY[e.category]}</TableCell><TableCell>{formatDate(e.date)}</TableCell>
+                  <TableCell className={cn(e.status === 'pending' && e.dueDate && e.dueDate < today() && 'font-medium text-destructive')}>{formatDate(e.dueDate)}</TableCell>
+                  <TableCell className="text-right font-medium tabular-nums">{formatCurrency(e.totalAmount)}</TableCell>
+                  <TableCell><StatusBadge status={EXPENSE_STATUS[e.status]} /></TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
-        </CardContent>
+        )}
+        {page.pager}
       </Card>
     </div>
   )

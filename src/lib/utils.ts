@@ -5,126 +5,101 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
-export function formatCurrency(amount: number): string {
-  return new Intl.NumberFormat('bg-BG', {
-    style: 'currency',
-    currency: 'EUR',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(amount / 100)
+const currencyFormat = new Intl.NumberFormat('bg-BG', { style: 'currency', currency: 'EUR' })
+const dateFormat = new Intl.DateTimeFormat('bg-BG', { day: '2-digit', month: '2-digit', year: 'numeric' })
+const dateTimeFormat = new Intl.DateTimeFormat('bg-BG', {
+  day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+})
+const periodFormat = new Intl.DateTimeFormat('bg-BG', { month: 'long', year: 'numeric' })
+const monthFormat = new Intl.DateTimeFormat('bg-BG', { month: 'long' })
+
+/** @param cents integer euro cents */
+export function formatCurrency(cents: number): string {
+  return currencyFormat.format(cents / 100)
 }
 
-export function formatNumber(value: number): string {
-  return new Intl.NumberFormat('bg-BG', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(value)
+/** Euros typed by a person to integer cents */
+export function toCents(euros: number): number {
+  return Math.round(euros * 100)
 }
 
-export function formatDate(date: string | Date): string {
-  const d = typeof date === 'string' ? new Date(date) : date
-  return new Intl.DateTimeFormat('bg-BG', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).format(d)
+/** Date-only strings are read as local time, so they never shift by a day. */
+export function parseDate(value: string): Date {
+  return new Date(value.length === 10 ? `${value}T00:00:00` : value)
 }
 
-export function formatDateLong(date: string | Date): string {
-  const d = typeof date === 'string' ? new Date(date) : date
-  return new Intl.DateTimeFormat('bg-BG', {
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric',
-  }).format(d)
+function format(formatter: Intl.DateTimeFormat, value: string | undefined): string {
+  if (!value) return '—'
+  const date = parseDate(value)
+  return Number.isNaN(date.getTime()) ? '—' : formatter.format(date)
 }
 
-export function formatDateTime(date: string | Date): string {
-  const d = typeof date === 'string' ? new Date(date) : date
-  return new Intl.DateTimeFormat('bg-BG', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(d)
+export const formatDate = (value: string | undefined) => format(dateFormat, value)
+export const formatDateTime = (value: string | undefined) => format(dateTimeFormat, value)
+/** '2026-01' to 'януари 2026 г.' */
+export const formatPeriod = (period: string) => format(periodFormat, `${period}-01`)
+/** '2026-09' to 'сеп' (the built-in short form is only a number in Bulgarian) */
+export const formatMonth = (period: string) => format(monthFormat, `${period}-01`).slice(0, 3)
+
+export function formatPercent(value: number, digits = 2): string {
+  return `${value.toLocaleString('bg-BG', { minimumFractionDigits: 0, maximumFractionDigits: digits })}%`
 }
 
-export function parseDate(dateString: string): Date {
-  return new Date(dateString)
+/** Local calendar date as YYYY-MM-DD (toISOString would give yesterday shortly after midnight) */
+export function toDateString(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  return `${date.getFullYear()}-${month}-${String(date.getDate()).padStart(2, '0')}`
 }
 
-export function addMonths(date: Date, months: number): Date {
-  const result = new Date(date)
-  result.setMonth(result.getMonth() + months)
-  return result
+export const today = () => toDateString(new Date())
+export const currentPeriod = () => today().slice(0, 7)
+
+/** The last `count` periods, oldest first */
+export function lastPeriods(count: number): string[] {
+  const now = new Date()
+  return Array.from({ length: count }, (_, i) =>
+    toDateString(new Date(now.getFullYear(), now.getMonth() - (count - 1 - i), 1)).slice(0, 7)
+  )
 }
 
-export function startOfMonth(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), 1)
-}
-
-export function endOfMonth(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth() + 1, 0, 23, 59, 59)
+export function endOfPeriod(period: string): string {
+  const [year = 0, month = 1] = period.split('-').map(Number)
+  return toDateString(new Date(year, month, 0))
 }
 
 export function generateId(): string {
-  return `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
+  // randomUUID needs https, so keep a fallback for http previews on a local network
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`
 }
 
-export function debounce<T extends (...args: unknown[]) => unknown>(
-  func: T,
-  wait: number
-): (...args: Parameters<T>) => void {
-  let timeout: ReturnType<typeof setTimeout> | null = null
-  return (...args: Parameters<T>) => {
-    if (timeout) clearTimeout(timeout)
-    timeout = setTimeout(() => func(...args), wait)
+export function sum<T>(items: Iterable<T>, value: (item: T) => number): number {
+  let total = 0
+  for (const item of items) total += value(item)
+  return total
+}
+
+/** Splits cents by weight. Leftover cents go to the largest remainders, so the parts always add up. */
+export function splitAmount(amount: number, weights: number[]): number[] {
+  const totalWeight = sum(weights, (w) => w)
+  if (totalWeight <= 0) return weights.map(() => 0)
+  const exact = weights.map((w) => (amount * w) / totalWeight)
+  const parts = exact.map(Math.floor)
+  const order = exact
+    .map((value, index) => ({ index, remainder: value - Math.floor(value) }))
+    .sort((a, b) => b.remainder - a.remainder || a.index - b.index)
+  let left = amount - sum(parts, (p) => p)
+  for (const { index } of order) {
+    if (left <= 0) break
+    parts[index] = (parts[index] ?? 0) + 1
+    left--
   }
+  return parts
 }
 
-export function calculatePercentage(value: number, total: number): number {
-  if (total === 0) return 0
-  return Math.round((value / total) * 10000) / 100
+export function matches(query: string, ...fields: (string | undefined)[]): boolean {
+  const needle = query.trim().toLowerCase()
+  return !needle || fields.some((field) => field?.toLowerCase().includes(needle))
 }
 
-export function roundToCents(amount: number): number {
-  return Math.round(amount)
-}
-
-export function splitAmount(amount: number, parts: number[]): number[] {
-  const totalParts = parts.reduce((sum, p) => sum + p, 0)
-  if (totalParts === 0) return parts.map(() => 0)
-
-  const results: number[] = []
-  let remainder = amount
-
-  for (let i = 0; i < parts.length - 1; i++) {
-    const part = parts[i] ?? 0
-    const share = Math.round((amount * part) / totalParts)
-    results.push(share)
-    remainder -= share
-  }
-  results.push(remainder)
-
-  return results
-}
-
-export function safeSplitAmount(amount: number, parts: (number | undefined)[]): number[] {
-  const validParts = parts.filter((p): p is number => p !== undefined)
-  const totalParts = validParts.reduce((sum, p) => sum + p, 0)
-  if (totalParts === 0) return parts.map(() => 0)
-
-  const results: number[] = []
-  let remainder = amount
-
-  for (let i = 0; i < validParts.length - 1; i++) {
-    const part = validParts[i] ?? 0
-    const share = Math.round((amount * part) / totalParts)
-    results.push(share)
-    remainder -= share
-  }
-  results.push(remainder)
-
-  return results
-}
+export const byNumber = (a: { number: string }, b: { number: string }) =>
+  a.number.localeCompare(b.number, 'bg', { numeric: true })

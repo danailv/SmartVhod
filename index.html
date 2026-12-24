@@ -4,7 +4,13 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SmartVhod - Управление на етажи</title>
+    <title>SmartVhod - Управление на етажна собственост</title>
+    <script>
+      // Set the theme before the first paint, so dark mode does not flash white
+      try {
+        if (localStorage.getItem('smartvhod-theme') === 'dark') document.documentElement.classList.add('dark')
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

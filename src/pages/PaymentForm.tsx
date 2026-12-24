@@ -1,205 +1,131 @@
-import { useForm } from 'react-hook-form'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import * as z from 'zod'
-import { useNavigate } from 'react-router-dom'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { useData } from '@/contexts/DataContext'
-import { useToast } from '@/components/ui/use-toast'
-import { useAuth } from '@/contexts/AuthContext'
+import { z } from 'zod'
+import { FormCheckbox, FormGrid, FormInput, FormPage, FormSelect } from '../components/common/form'
+import { Button } from '../components/ui/button'
+import { useData } from '../contexts/AuthContext'
+import { PAYMENT_METHOD, optionsOf } from '../lib/labels'
+import { openCharges, registerPayment } from '../lib/operations'
+import { run } from '../lib/run'
+import { apartmentOwners, ownerName } from '../lib/selectors'
+import { byNumber, formatCurrency, formatDate, formatPeriod, sum, today } from '../lib/utils'
+import { choice, date, euros, money, optionalMoney, optionalText, text } from '../lib/validation'
+import type { PaymentMethod } from '../types/entities'
 
-const formSchema = z.object({
-  buildingId: z.string().min(1, 'Изберете сграда'),
-  apartmentId: z.string().min(1, 'Изберете апартамент'),
-  ownerId: z.string().min(1, 'Изберете собственик'),
-  amount: z.number().positive('Сумата трябва да е положителна'),
-  paymentMethod: z.enum(['cash', 'bank_transfer', 'card', 'online', 'other']),
-  reference: z.string().min(1, 'Въведете референция'),
+const schema = z.object({
+  apartmentId: choice('Изберете апартамент'),
+  payerName: text('Въведете платец'),
+  amount: money,
+  paymentDate: date.refine((d) => d <= today(), 'Датата е в бъдещето'),
+  paymentMethod: z.enum(['cash', 'bank_transfer', 'card', 'other']),
+  cashAccountId: choice('Изберете каса или сметка'),
+  reference: optionalText,
+  manual: z.boolean(),
+  // A charge that is left empty is simply not paid
+  allocations: z.record(z.string(), z.preprocess((value) => value ?? 0, optionalMoney)),
 })
 
 export function PaymentForm() {
+  const [params] = useSearchParams()
   const navigate = useNavigate()
-  const { buildings, apartments, owners, cashAccounts, createPayment, createTransaction } = useData()
-  const { user } = useAuth()
-  const { toast } = useToast()
+  const data = useData()
 
-  const form = useForm<z.infer<typeof formSchema>>({
-    resolver: zodResolver(formSchema),
-    defaultValues: {
-      buildingId: '',
-      apartmentId: '',
-      ownerId: '',
-      amount: 0,
-      paymentMethod: 'cash',
-      reference: '',
-    },
-  })
-
-  const buildingId = form.watch('buildingId')
-  const bldApartments = apartments.filter(a => a.buildingId === buildingId)
-
-  const onSubmit = async (values: z.infer<typeof formSchema>) => {
-    try {
-      const account = cashAccounts.find(ca => ca.buildingId === values.buildingId &&
-        (values.paymentMethod === 'cash' ? ca.type === 'cash' : ca.type === 'bank'))
-
-      if (!account) {
-        toast({ title: 'Грешка', description: 'Няма активна сметка за този метод на плащане', variant: 'destructive' })
-        return
-      }
-
-      const paymentDate = new Date().toISOString().split('T')[0] || ''
-
-      const payment = await createPayment({
-        buildingId: values.buildingId,
-        apartmentId: values.apartmentId,
-        ownerId: values.ownerId,
-        amount: values.amount * 100, // stored in cents
-        paymentDate,
-        paymentMethod: values.paymentMethod,
-        reference: values.reference,
-        status: 'completed',
-        allocations: [],
-        cashAccountId: account.id,
-        receivedBy: user?.id || 'system',
-      })
-
-      await createTransaction({
-        cashAccountId: account.id,
-        buildingId: values.buildingId,
-        type: 'income',
-        amount: values.amount * 100,
-        date: paymentDate,
-        description: `Плащане от ${values.ownerId}`,
-        category: 'fee_payment',
-        paymentId: payment.id,
-      })
-
-      toast({ title: 'Плащането е записано' })
-      navigate('/payments')
-    } catch (error) {
-      toast({ title: 'Грешка', description: error instanceof Error ? error.message : 'Неуспешно записване', variant: 'destructive' })
-    }
+  const payerOf = (apartmentId: string) => ownerName(apartmentOwners(data, apartmentId)[0]).replace('—', '')
+  const accountsOf = (apartmentId: string) => {
+    const buildingId = data.apartments.find((a) => a.id === apartmentId)?.buildingId
+    return data.cashAccounts.filter((a) => a.buildingId === buildingId && a.isActive)
+  }
+  // Cash goes to a cash box, everything else to a bank account
+  const accountFor = (apartmentId: string, method: PaymentMethod) => {
+    const accounts = accountsOf(apartmentId)
+    return (accounts.find((a) => a.type === (method === 'cash' ? 'cash' : 'bank')) ?? accounts[0])?.id ?? ''
   }
 
-  const buildingOptions = buildings.map(b => ({ value: b.id, label: b.name }))
-  const paymentMethodOptions = [
-    { value: 'cash', label: 'Каса' },
-    { value: 'bank_transfer', label: 'Банков превод' },
-    { value: 'card', label: 'Карта' },
-    { value: 'online', label: 'Онлайн' },
-    { value: 'other', label: 'Друго' },
-  ]
+  const initial = data.apartments.some((a) => a.id === params.get('apartment')) ? params.get('apartment')! : ''
+  const form = useForm({
+    resolver: zodResolver(schema),
+    defaultValues: {
+      apartmentId: initial, payerName: initial && payerOf(initial), amount: '' as unknown, paymentDate: today(), paymentMethod: 'cash' as const,
+      cashAccountId: initial && accountFor(initial, 'cash'), reference: '', manual: false, allocations: {} as Record<string, unknown>,
+    },
+  })
+  const { control, setValue, getValues } = form
+  const [apartmentId, manual, amount, allocations] = useWatch({ control, name: ['apartmentId', 'manual', 'amount', 'allocations'] })
+  const charges = apartmentId ? openCharges(data, data.ledger, apartmentId) : []
+  const due = sum(charges, (c) => c.due)
+  const cents = Math.round(Number(amount) * 100) || 0
+  const allocated = sum(charges, (c) => Math.round(Number(allocations[c.item.id] ?? 0) * 100) || 0)
+
+  let left = cents
+  const automatic = new Map(charges.map((c) => {
+    const part = Math.min(left, c.due)
+    left -= part
+    return [c.item.id, part]
+  }))
 
   return (
-    <Card className="max-w-2xl mx-auto">
-      <CardHeader>
-        <CardTitle>Ново плащане</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <FormField
-              control={form.control}
-              name="buildingId"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Сграда</FormLabel>
-                  <Select
-                    options={buildingOptions}
-                    placeholder="Изберете сграда"
-                    onValueChange={field.onChange}
-                    value={field.value}
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="apartmentId"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Апартамент</FormLabel>
-                  <Select
-                    options={bldApartments.map(a => ({ value: a.id, label: a.number }))}
-                    placeholder="Изберете апартамент"
-                    onValueChange={field.onChange}
-                    value={field.value}
-                    disabled={!buildingId}
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="ownerId"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Собственик</FormLabel>
-                  <Select
-                    options={owners.map(o => ({ value: o.id, label: `${o.firstName} ${o.lastName}` }))}
-                    placeholder="Изберете собственик"
-                    onValueChange={field.onChange}
-                    value={field.value}
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="amount"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Сума (лв.)</FormLabel>
-                  <FormControl>
-                    <Input type="number" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="paymentMethod"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Метод</FormLabel>
-                  <Select
-                    options={paymentMethodOptions}
-                    placeholder="Изберете метод"
-                    onValueChange={field.onChange}
-                    value={field.value}
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="reference"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Референция</FormLabel>
-                  <FormControl>
-                    <Input {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <div className="flex justify-end gap-2 pt-4">
-              <Button variant="outline" type="button" onClick={() => navigate('/payments')}>Отмяна</Button>
-              <Button type="submit">Запази</Button>
+    <FormPage
+      form={form}
+      title="Ново плащане"
+      back="/payments"
+      submitLabel="Запиши плащането"
+      onSubmit={({ manual: isManual, allocations: parts, ...values }) => {
+        const result = run((tx) => registerPayment(tx, {
+          ...values,
+          allocations: isManual ? charges.map((c) => ({ assessmentItemId: c.item.id, amount: parts[c.item.id] ?? 0 })) : undefined,
+        }), 'Плащането е записано')
+        if (result.ok) navigate(`/payments/${result.value.id}`)
+      }}
+    >
+      <FormGrid>
+        <FormSelect
+          name="apartmentId"
+          label="Апартамент"
+          options={[...data.apartments].sort(byNumber).map((a) => ({ value: a.id, label: [a.number, payerOf(a.id), data.buildings.length > 1 && data.buildings.find((b) => b.id === a.buildingId)?.name].filter(Boolean).join(', ') }))}
+          onChange={(id) => {
+            setValue('payerName', payerOf(id), { shouldValidate: true })
+            setValue('cashAccountId', accountFor(id, getValues('paymentMethod')))
+            setValue('allocations', {})
+          }}
+        />
+        <FormInput name="payerName" label="Платец" />
+        <div>
+          <FormInput name="amount" label="Сума (€)" type="number" step="0.01" min={0} />
+          {due > 0 && <Button type="button" variant="link" size="sm" className="h-auto px-0 pt-1.5" onClick={() => setValue('amount', euros(due), { shouldValidate: true })}>Цялото задължение: {formatCurrency(due)}</Button>}
+        </div>
+        <FormInput name="paymentDate" label="Дата" type="date" max={today()} />
+        <FormSelect name="paymentMethod" label="Начин на плащане" options={optionsOf(PAYMENT_METHOD)} onChange={(method) => setValue('cashAccountId', accountFor(getValues('apartmentId'), method as PaymentMethod))} />
+        <FormSelect name="cashAccountId" label="Постъпва в" disabled={!apartmentId} options={accountsOf(apartmentId).map((a) => ({ value: a.id, label: a.name }))} />
+        <FormInput name="reference" label="Основание (по избор)" />
+      </FormGrid>
+
+      {apartmentId && (
+        <section className="rounded-md border text-sm">
+          <h2 className="border-b px-4 py-3 font-medium">Неплатени задължения</h2>
+          {charges.length === 0 ? <p className="px-4 py-6 text-muted-foreground">Няма неплатени задължения. Плащането остава като аванс и покрива следващите такси.</p> : (
+            <div className="space-y-3 p-4">
+              <FormCheckbox name="manual" label="Сам избирам кои задължения се плащат" />
+              {!manual && <p className="text-muted-foreground">Плащането покрива първо най-старите задължения.</p>}
+              <ul className="divide-y">
+                {charges.map(({ item, assessment, due: itemDue }) => {
+                  const label = `${data.feeTypes.find((f) => f.id === assessment.feeTypeId)?.name}, ${formatPeriod(assessment.period)}`
+                  return (
+                    <li key={item.id} className="flex items-center justify-between gap-4 py-2">
+                      <span>{label}<span className="block text-xs text-muted-foreground">Дължими {formatCurrency(itemDue)}, падеж {formatDate(assessment.dueDate)}</span></span>
+                      {manual
+                        ? <div className="w-28 shrink-0"><FormInput name={`allocations.${item.id}`} type="number" step="0.01" min={0} max={itemDue / 100} aria-label={`Сума за ${label}`} /></div>
+                        : <span className="shrink-0 tabular-nums">{formatCurrency(automatic.get(item.id) ?? 0)}</span>}
+                    </li>
+                  )
+                })}
+              </ul>
+              {manual && allocated > cents && <p className="text-destructive" role="alert">Разпределени са {formatCurrency(allocated)}, а плащането е {formatCurrency(cents)}.</p>}
             </div>
-          </form>
-        </Form>
-      </CardContent>
-    </Card>
+          )}
+          {cents > 0 && <p className="flex justify-between border-t px-4 py-3"><span>Остава като аванс</span><span className="tabular-nums">{formatCurrency(Math.max(0, manual ? cents - allocated : left))}</span></p>}
+        </section>
+      )}
+    </FormPage>
   )
 }

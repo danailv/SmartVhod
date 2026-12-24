@@ -1,133 +1,71 @@
+import { useNavigate, useParams } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import * as z from 'zod'
-import { useNavigate } from 'react-router-dom'
-import { Button, Input, Textarea, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Form, FormControl, FormField, FormItem, FormLabel, FormMessage, Card, CardContent, CardHeader, CardTitle, useToast } from '@/components/ui'
-import { useData } from '@/contexts/DataContext'
-import { useAuth } from '@/contexts/AuthContext'
+import { z } from 'zod'
+import { useBuildingOptions } from '../components/common/filters'
+import { FormCheckbox, FormGrid, FormInput, FormPage, FormSelect, FormTextarea } from '../components/common/form'
+import { NotFoundCard } from '../components/common/page'
+import { useData } from '../contexts/AuthContext'
+import { ANNOUNCEMENT_TYPE, optionsOf } from '../lib/labels'
+import { saveAnnouncement } from '../lib/operations'
+import { run } from '../lib/run'
+import { toDateString } from '../lib/utils'
+import { choice, optionalDate, text } from '../lib/validation'
+import type { UserRole } from '../types/entities'
 
-const formSchema = z.object({
-  buildingId: z.string().min(1, 'Изберете сграда'),
-  title: z.string().min(5, 'Заглавието е твърде кратко'),
-  content: z.string().min(10, 'Съдържанието е твърде кратко'),
+const AUDIENCE: Record<string, { label: string; roles: UserRole[] }> = {
+  all: { label: 'Всички', roles: [] },
+  owners: { label: 'Собственици и управителен съвет', roles: ['owner', 'board_member'] },
+  occupants: { label: 'Собственици и живущи', roles: ['owner', 'resident'] },
+  board: { label: 'Само управителен съвет', roles: ['board_member'] },
+}
+const audienceOf = (roles: UserRole[]) => Object.keys(AUDIENCE).find((key) => [...AUDIENCE[key]!.roles].sort().join() === [...roles].sort().join())
+
+const schema = z.object({
+  buildingId: choice('Изберете сграда'),
+  title: text('Въведете заглавие'),
+  content: text('Въведете текст'),
   type: z.enum(['info', 'warning', 'urgent', 'meeting', 'payment', 'maintenance']),
+  audience: choice(),
+  isPinned: z.boolean(),
+  expiresAt: optionalDate,
 })
 
 export function AnnouncementForm() {
+  const { id } = useParams()
   const navigate = useNavigate()
-  const { buildings, createAnnouncement } = useData()
-  const { user } = useAuth()
-  const { toast } = useToast()
-
-  const form = useForm<z.infer<typeof formSchema>>({
-    resolver: zodResolver(formSchema),
+  const buildingOptions = useBuildingOptions()
+  const announcement = useData().announcements.find((a) => a.id === id)
+  const form = useForm({
+    resolver: zodResolver(schema),
     defaultValues: {
-      buildingId: '',
-      title: '',
-      content: '',
-      type: 'info',
+      buildingId: announcement?.buildingId ?? (buildingOptions.length === 1 ? buildingOptions[0]!.value : ''), title: announcement?.title ?? '', content: announcement?.content ?? '',
+      type: announcement?.type ?? 'info', audience: (announcement && audienceOf(announcement.targetRoles)) ?? 'all', isPinned: announcement?.isPinned ?? false,
+      expiresAt: announcement?.expiresAt ? toDateString(new Date(announcement.expiresAt)) : '',
     },
   })
-
-  const onSubmit = (values: z.infer<typeof formSchema>) => {
-    createAnnouncement({
-      ...values,
-      authorId: user?.id || 'system',
-      authorRole: 'system_admin',
-      targetRoles: [],
-      targetBuildingIds: [],
-      targetApartmentIds: [],
-      isPinned: false,
-      publishAt: new Date().toISOString(),
-      attachments: [],
-      readBy: [],
-    })
-    toast({ title: 'Съобщението е публикувано' })
-    navigate('/announcements')
-  }
+  if (id && !announcement) return <NotFoundCard back="/announcements" title="Обявлението не е намерено" />
 
   return (
-    <Card className="max-w-2xl mx-auto">
-      <CardHeader>
-        <CardTitle>Ново съобщение</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <FormField
-              control={form.control}
-              name="buildingId"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Сграда</FormLabel>
-                  <Select
-                    onValueChange={field.onChange}
-                    value={field.value}
-                    options={buildings.map(b => ({ value: b.id, label: b.name }))}
-                    placeholder="Изберете сграда"
-                  >
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="title"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Заглавие</FormLabel>
-                  <FormControl>
-                    <Input {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="content"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Съдържание</FormLabel>
-                  <FormControl>
-                    <Textarea {...field} rows={6} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="type"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Тип</FormLabel>
-                  <Select
-                    onValueChange={field.onChange}
-                    value={field.value}
-                    options={[
-                      { value: 'info', label: 'Информация' },
-                      { value: 'warning', label: 'Предупреждение' },
-                      { value: 'urgent', label: 'Срочно' },
-                      { value: 'meeting', label: 'Събрание' },
-                      { value: 'payment', label: 'Плащане' },
-                      { value: 'maintenance', label: 'Поддръжка' },
-                    ]}
-                    placeholder="Изберете тип"
-                  >
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <div className="flex justify-end gap-2 pt-4">
-              <Button variant="outline" type="button" onClick={() => navigate('/announcements')}>Отмяна</Button>
-              <Button type="submit">Публикувай</Button>
-            </div>
-          </form>
-        </Form>
-      </CardContent>
-    </Card>
+    <FormPage
+      form={form}
+      title={announcement ? 'Редакция на обявление' : 'Ново обявление'}
+      back="/announcements"
+      submitLabel={announcement ? 'Запази' : 'Публикувай'}
+      onSubmit={({ audience, expiresAt, ...values }) => {
+        const input = { ...values, targetRoles: AUDIENCE[audience]!.roles, expiresAt: expiresAt && new Date(`${expiresAt}T23:59:59`).toISOString() }
+        if (run((tx) => saveAnnouncement(tx, input, id), announcement ? 'Обявлението е записано' : 'Обявлението е публикувано').ok) navigate('/announcements')
+      }}
+    >
+      <FormInput name="title" label="Заглавие" />
+      <FormTextarea name="content" label="Текст" rows={6} />
+      <FormGrid>
+        <FormSelect name="buildingId" label="Сграда" options={buildingOptions} />
+        <FormSelect name="audience" label="Кой го вижда" options={optionsOf(AUDIENCE)} />
+        <FormSelect name="type" label="Вид" options={optionsOf(ANNOUNCEMENT_TYPE)} />
+        <FormInput name="expiresAt" label="Показва се до (по избор)" type="date" />
+      </FormGrid>
+      <FormCheckbox name="isPinned" label="Закачи най-отгоре" />
+    </FormPage>
   )
 }
