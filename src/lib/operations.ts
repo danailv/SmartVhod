@@ -2,12 +2,12 @@ import type {
   AgendaItem, Apartment, Assessment, AssessmentItem, Attendance, CalculationMethod, CashAccount, ComplaintStatus,
   Expense, FeeRates, Meeting, NewRow, Ownership, Payment, PaymentAllocation, User, VoteChoice,
 } from '../types/entities'
-import type { Tx } from './data-service'
+import type { Tx } from './tx'
 import { apartmentResidents, currentOwnerships, getLedger, itemDue, ownerApartments, ownerName, quorum, voteResult } from './selectors'
 import { formatCurrency, formatPercent, formatPeriod, generateId, splitAmount, sum, today } from './utils'
 
 /**
- * Every change to the data goes through one of these functions, inside dataService.transact().
+ * Every change to the data goes through one of these functions. They run on the server (src/server/api.ts).
  * They throw an Error with a message for the user when a rule is broken.
  */
 
@@ -789,7 +789,34 @@ export function saveUser(tx: Tx, data: NewRow<'users'>, id?: string) {
   return user
 }
 
+const MAX_REQUESTS = 50
+
+/** Someone signed up on their own. The administrator decides who they are. */
+export function requestAccess(tx: Tx, data: { name: string; email: string; phone?: string; authId: string; role: 'owner' | 'resident'; apartment: string }) {
+  const { role, apartment, ...person } = data
+  const email = person.email.trim().toLowerCase()
+  if (tx.state.users.some((u) => u.email === email)) throw new Error('Вече има потребител с този имейл.')
+  if (tx.state.users.filter((u) => u.request).length >= MAX_REQUESTS) throw new Error('Има твърде много чакащи заявки. Обърнете се към администратора.')
+  const user = tx.insert('users', { ...person, email, role, buildingIds: [], isActive: false, request: { role, apartment } })
+  tx.log('create', 'users', user, { newValues: { request: 'заявка за достъп' } })
+  return user
+}
+
+export function approveUser(tx: Tx, id: string, data: NewRow<'users'>) {
+  if (!tx.get('users', id).request) throw new Error('Заявката вече е обработена.')
+  tx.update('users', id, { request: undefined })
+  return saveUser(tx, { ...data, isActive: true }, id)
+}
+
+export function rejectUser(tx: Tx, id: string) {
+  const user = tx.get('users', id)
+  if (!user.request) throw new Error('Заявката вече е обработена.')
+  tx.remove('users', id)
+  tx.log('delete', 'users', user, { oldValues: { request: 'отказана заявка' } })
+}
+
 export function setUserActive(tx: Tx, id: string, isActive: boolean) {
+  if (tx.get('users', id).request) throw new Error('Първо одобрете заявката.')
   if (id === tx.actor.id) throw new Error('Не можете да деактивирате собствения си профил.')
   const user = tx.update('users', id, { isActive })
   requireAdmin(tx.state.users)

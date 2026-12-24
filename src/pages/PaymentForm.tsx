@@ -6,7 +6,7 @@ import { FormCheckbox, FormGrid, FormInput, FormPage, FormSelect } from '../comp
 import { Button } from '../components/ui/button'
 import { useData } from '../contexts/AuthContext'
 import { PAYMENT_METHOD, optionsOf } from '../lib/labels'
-import { openCharges, registerPayment } from '../lib/operations'
+import { openCharges } from '../lib/operations'
 import { run } from '../lib/run'
 import { apartmentOwners, ownerName } from '../lib/selectors'
 import { byNumber, formatCurrency, formatDate, formatPeriod, sum, today } from '../lib/utils'
@@ -70,11 +70,11 @@ export function PaymentForm() {
       title="Ново плащане"
       back="/payments"
       submitLabel="Запиши плащането"
-      onSubmit={({ manual: isManual, allocations: parts, ...values }) => {
-        const result = run((tx) => registerPayment(tx, {
+      onSubmit={async ({ manual: isManual, allocations: parts, ...values }) => {
+        const result = await run('registerPayment', [{
           ...values,
           allocations: isManual ? charges.map((c) => ({ assessmentItemId: c.item.id, amount: parts[c.item.id] ?? 0 })) : undefined,
-        }), 'Плащането е записано')
+        }], 'Плащането е записано')
         if (result.ok) navigate(`/payments/${result.value.id}`)
       }}
     >

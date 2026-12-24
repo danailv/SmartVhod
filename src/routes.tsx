@@ -1,16 +1,16 @@
-import { lazy, type ComponentType, type ReactNode } from 'react'
+import { lazy, Suspense, type ComponentType, type ReactNode } from 'react'
 import { createHashRouter, isRouteErrorResponse, Link, Navigate, RouterProvider, useRouteError } from 'react-router-dom'
 import { PageLayout } from './components/layout/PageLayout'
+import { Spinner } from './components/layout/Spinner'
 import { Button } from './components/ui/button'
 import { useAuth, useUser } from './contexts/AuthContext'
 import { canEdit, canView, homePath, type Section } from './lib/permissions'
-import { Login } from './pages/Login'
+import { AccountProblem, Login, WaitingForApproval } from './pages/Login'
 
 const page = <Name extends string>(load: () => Promise<Record<Name, ComponentType>>, name: Name) =>
   lazy(() => load().then((module) => ({ default: module[name] })))
 
 const Dashboard = page(() => import('./pages/Dashboard'), 'Dashboard')
-const Buildings = page(() => import('./pages/Buildings'), 'Buildings')
 const BuildingDetail = page(() => import('./pages/BuildingDetail'), 'BuildingDetail')
 const BuildingForm = page(() => import('./pages/BuildingForm'), 'BuildingForm')
 const Apartments = page(() => import('./pages/Apartments'), 'Apartments')
@@ -47,14 +47,27 @@ const Reports = page(() => import('./pages/Reports'), 'Reports')
 const Settings = page(() => import('./pages/Settings'), 'Settings')
 const Users = page(() => import('./pages/Users'), 'Users')
 const Audit = page(() => import('./pages/Audit'), 'Audit')
+const SignUp = page(() => import('./pages/SignUp'), 'SignUp')
+const FirstPassword = page(() => import('./pages/Welcome'), 'FirstPassword')
+const Setup = page(() => import('./pages/Welcome'), 'Setup')
+const Finances = page(() => import('./pages/Finances'), 'Finances')
 const MyApartment = page(() => import('./pages/MyApartment'), 'MyApartment')
 const MyFees = page(() => import('./pages/MyFees'), 'MyFees')
 const MyPayments = page(() => import('./pages/MyPayments'), 'MyPayments')
 const Profile = page(() => import('./pages/Profile'), 'Profile')
 
+const FullPageSpinner = () => <div className="flex min-h-screen items-center justify-center"><Spinner /></div>
+
+/** Decides what someone sees before the pages: login, first setup or a problem with the account. */
 function SignedIn({ children }: { children: ReactNode }) {
-  const { user } = useAuth()
-  return user ? children : <Navigate to="/login" replace />
+  const { session, user } = useAuth()
+  if (session.status === 'loading') return <FullPageSpinner />
+  if (session.status === 'signedOut') return <Navigate to="/login" replace />
+  if (session.status === 'error' || !user) return <AccountProblem message={session.status === 'error' ? session.message : 'Профилът не е намерен.'} />
+  if (user.request) return <WaitingForApproval name={user.name} />
+  if (user.mustChangePassword) return <Suspense fallback={<FullPageSpinner />}><FirstPassword /></Suspense>
+  if (session.state.buildings.length === 0) return canEdit(user.role, 'users') ? <Suspense fallback={<FullPageSpinner />}><Setup /></Suspense> : <AccountProblem message="Към профила ви още няма сграда. Обърнете се към администратора." />
+  return children
 }
 
 function Home() {
@@ -94,6 +107,7 @@ const edit = (path: string, section: Section, element: ReactNode) => ({ path, el
 
 const router = createHashRouter([
   { path: '/login', element: <Login />, errorElement: <RouteError /> },
+  { path: '/signup', element: <Suspense fallback={<FullPageSpinner />}><SignUp /></Suspense>, errorElement: <RouteError /> },
   {
     path: '/',
     element: <SignedIn><PageLayout /></SignedIn>,
@@ -102,14 +116,13 @@ const router = createHashRouter([
       { index: true, element: <Home /> },
       { path: 'profile', element: <Profile /> },
       view('dashboard', 'dashboard', <Dashboard />),
+      view('finances', 'finances', <Finances />),
       view('my-apartment', 'myApartment', <MyApartment />),
       view('my-fees', 'myFees', <MyFees />),
       view('my-payments', 'myPayments', <MyPayments />),
 
-      view('buildings', 'buildings', <Buildings />),
-      edit('buildings/new', 'buildings', <BuildingForm />),
-      view('buildings/:id', 'buildings', <BuildingDetail />),
-      edit('buildings/:id/edit', 'buildings', <BuildingForm />),
+      view('building', 'buildings', <BuildingDetail />),
+      edit('building/edit', 'buildings', <BuildingForm />),
       view('apartments', 'apartments', <Apartments />),
       edit('apartments/new', 'apartments', <ApartmentForm />),
       view('apartments/:id', 'apartments', <ApartmentDetail />),

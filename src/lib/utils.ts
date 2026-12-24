@@ -51,7 +51,9 @@ export function toDateString(date: Date): string {
   return `${date.getFullYear()}-${month}-${String(date.getDate()).padStart(2, '0')}`
 }
 
-export const today = () => toDateString(new Date())
+/** The date in Bulgaria, also on the server, whose clock runs in UTC. Swedish format is YYYY-MM-DD. */
+const sofiaDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Sofia', year: 'numeric', month: '2-digit', day: '2-digit' })
+export const today = () => sofiaDate.format(new Date())
 export const currentPeriod = () => today().slice(0, 7)
 
 /** The last `count` periods, oldest first */

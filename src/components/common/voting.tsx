@@ -1,7 +1,6 @@
 import type { AgendaItem, Meeting, VoteChoice } from '../../types/entities'
 import { useData } from '../../contexts/AuthContext'
 import { MAJORITY, VOTE, optionsOf } from '../../lib/labels'
-import { castVote } from '../../lib/operations'
 import { run } from '../../lib/run'
 import { voteResult } from '../../lib/selectors'
 import { cn, formatPercent } from '../../lib/utils'
@@ -22,7 +21,7 @@ export function VoteButtons({ meetingId, itemId, apartmentId, apartmentNumber }:
           size="sm"
           variant={current === option.value ? 'default' : 'outline'}
           aria-pressed={current === option.value}
-          onClick={() => current !== option.value && run((tx) => castVote(tx, meetingId, itemId, apartmentId, option.value), `Ап. ${apartmentNumber}: ${option.label.toLowerCase()}`)}
+          onClick={() => current !== option.value && run('castVote', [meetingId, itemId, apartmentId, option.value], `Ап. ${apartmentNumber}: ${option.label.toLowerCase()}`)}
         >
           {option.label}
         </Button>

@@ -4,7 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Download, FolderOpen, Trash2, Upload } from 'lucide-react'
 import { z } from 'zod'
 import { useConfirm } from '../components/common/confirm'
-import { BuildingFilter, FilterSelect, useBuildingOptions } from '../components/common/filters'
+import { BuildingField, BuildingFilter, FilterSelect, useBuildingOptions } from '../components/common/filters'
 import { FormDialog, FormInput, FormSelect, FormTextarea } from '../components/common/form'
 import { EmptyState, PageHeader, SearchInput, Toolbar, usePagination } from '../components/common/page'
 import { Button } from '../components/ui/button'
@@ -14,8 +14,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { useData, useUser } from '../contexts/AuthContext'
 import { downloadDataUrl } from '../lib/export'
 import { DOCUMENT_ACCESS, DOCUMENT_CATEGORY, optionsOf } from '../lib/labels'
-import { addDocument, deleteDocument } from '../lib/operations'
-import { run } from '../lib/run'
+import { attempt, run } from '../lib/run'
+import { request } from '../lib/session'
 import { formatDate, matches } from '../lib/utils'
 import { choice, optionalText, text } from '../lib/validation'
 import type { Document } from '../types/entities'
@@ -38,7 +38,7 @@ export function Documents() {
   const page = usePagination(rows)
 
   const remove = async (d: Document) => {
-    if (await confirm({ title: `Изтриване на „${d.title}“?`, description: 'Файлът ще бъде изтрит окончателно.', confirmLabel: 'Изтрий', destructive: true }) !== undefined) run((tx) => deleteDocument(tx, d.id), 'Документът е изтрит')
+    if (await confirm({ title: `Изтриване на „${d.title}“?`, description: 'Файлът ще бъде изтрит окончателно.', confirmLabel: 'Изтрий', destructive: true }) !== undefined) await run('deleteDocument', [d.id], 'Документът е изтрит')
   }
 
   return (
@@ -61,7 +61,7 @@ export function Documents() {
                   {editable && <TableCell>{DOCUMENT_ACCESS[d.accessLevel]}</TableCell>}
                   <TableCell>{formatDate(d.createdAt)}<span className="block text-xs text-muted-foreground">{d.uploadedBy}</span></TableCell>
                   <TableCell className="whitespace-nowrap text-right">
-                    <Button variant="ghost" size="icon" onClick={() => downloadDataUrl(d.content, d.fileName)} aria-label={`Изтегли ${d.title}`}><Download /></Button>
+                    <Button variant="ghost" size="icon" onClick={() => void attempt(async () => downloadDataUrl(await request<string>({ action: 'readDocument', id: d.id }), d.fileName))} aria-label={`Изтегли ${d.title}`}><Download /></Button>
                     {editable && <Button variant="ghost" size="icon" onClick={() => remove(d)} aria-label={`Изтрий ${d.title}`}><Trash2 /></Button>}
                   </TableCell>
                 </TableRow>
@@ -110,18 +110,18 @@ function UploadDialog({ onClose }: { onClose: () => void }) {
         if (!file || problem) return
         try {
           const content = await readDataUrl(file)
-          if (run((tx) => addDocument(tx, { ...values, fileName: file.name, fileSize: file.size, content }), 'Документът е качен').ok) onClose()
+          if ((await attempt(() => request({ action: 'uploadDocument', data: { ...values, fileName: file.name, fileSize: file.size }, content }), 'Документът е качен')).ok) onClose()
         } catch {
           setFileError('Файлът не може да бъде прочетен')
         }
       }}>
-      <Input ref={fileInput} type="file" label="Файл" hint="До 1 MB. Файлът се пази само в този браузър." error={fileError} onChange={(e) => {
+      <Input ref={fileInput} type="file" label="Файл" hint="До 1 MB" error={fileError} onChange={(e) => {
         const file = e.target.files?.[0]
         setFileError(check(file))
         if (file && !form.getValues('title')) form.setValue('title', file.name.replace(/\.[^.]+$/, ''))
       }} />
       <FormInput name="title" label="Име на документа" />
-      <FormSelect name="buildingId" label="Сграда" options={buildingOptions} />
+      <BuildingField options={buildingOptions} />
       <FormSelect name="category" label="Категория" options={optionsOf(DOCUMENT_CATEGORY)} />
       <FormSelect name="accessLevel" label="Кой го вижда" options={optionsOf(DOCUMENT_ACCESS)} />
       <FormTextarea name="description" label="Описание (по избор)" rows={2} />

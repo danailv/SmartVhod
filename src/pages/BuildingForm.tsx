@@ -1,13 +1,11 @@
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { useFieldArray, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Plus, Trash2 } from 'lucide-react'
 import { z } from 'zod'
 import { FormGrid, FormInput, FormPage, FormSelect } from '../components/common/form'
-import { NotFoundCard } from '../components/common/page'
 import { Button } from '../components/ui/button'
 import { useData } from '../contexts/AuthContext'
-import { saveBuilding } from '../lib/operations'
 import { run } from '../lib/run'
 import { integer, optionalChoice, text } from '../lib/validation'
 
@@ -22,10 +20,10 @@ const schema = z.object({
 })
 
 export function BuildingForm() {
-  const { id } = useParams()
   const navigate = useNavigate()
   const { buildings, entrances, users } = useData()
-  const building = buildings.find((b) => b.id === id)
+  const building = buildings[0]
+  const id = building?.id
   const form = useForm({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -35,16 +33,16 @@ export function BuildingForm() {
     },
   })
   const { fields, append, remove } = useFieldArray({ control: form.control, name: 'entrances' })
-  if (id && !building) return <NotFoundCard back="/buildings" title="Сградата не е намерена" />
 
   return (
     <FormPage
       form={form}
-      title={building ? 'Редакция на сграда' : 'Нова сграда'}
-      back={building ? `/buildings/${id}` : '/buildings'}
-      onSubmit={({ entrances: names, ...values }) => {
-        const result = run((tx) => saveBuilding(tx, values, names.map((e) => ({ id: e.entranceId, name: e.name })), id), 'Сградата е записана')
-        if (result.ok) navigate(`/buildings/${result.value.id}`)
+      title={building ? 'Редакция на сграда' : 'Въведете сградата'}
+      description={building ? undefined : 'Апартаментите се добавят след това, колкото са необходими.'}
+      back={building && '/building'}
+      onSubmit={async ({ entrances: names, ...values }) => {
+        const result = await run('saveBuilding', [values, names.map((e) => ({ id: e.entranceId, name: e.name })), id], 'Сградата е записана')
+        if (result.ok) navigate('/building')
       }}
     >
       <FormInput name="name" label="Име" placeholder="напр. Блок 45" />

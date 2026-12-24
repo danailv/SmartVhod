@@ -11,7 +11,6 @@ import { Button } from '../components/ui/button'
 import { Card, CardContent } from '../components/ui/card'
 import { useData, useUser } from '../contexts/AuthContext'
 import { COMPLAINT_CATEGORY, COMPLAINT_PRIORITY, COMPLAINT_STATUS, optionsOf } from '../lib/labels'
-import { updateComplaint } from '../lib/operations'
 import { run } from '../lib/run'
 import { cn, formatDate, matches } from '../lib/utils'
 import type { Complaint } from '../types/entities'
@@ -72,7 +71,7 @@ function StatusDialog({ complaint, onClose }: { complaint: Complaint; onClose: (
   const closing = status === 'resolved' || status === 'rejected'
   return (
     <FormDialog form={form} title={complaint.title} onClose={onClose}
-      onSubmit={(values) => { if (run((tx) => updateComplaint(tx, complaint.id, values.status, values.resolution), 'Сигналът е обновен').ok) onClose() }}>
+      onSubmit={async (values) => { if ((await run('updateComplaint', [complaint.id, values.status, values.resolution], 'Сигналът е обновен')).ok) onClose() }}>
       <FormSelect name="status" label="Статус" options={optionsOf(COMPLAINT_STATUS)} />
       <FormTextarea name="resolution" label={closing ? 'Отговор до подателя' : 'Отговор до подателя (по избор)'} />
     </FormDialog>

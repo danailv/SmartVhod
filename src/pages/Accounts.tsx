@@ -4,7 +4,7 @@ import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { ArrowLeftRight, Calculator, Download, Pencil, Plus } from 'lucide-react'
 import { z } from 'zod'
-import { FilterSelect, useBuildingOptions } from '../components/common/filters'
+import { BuildingField, FilterSelect, useBuildingOptions } from '../components/common/filters'
 import { FormCheckbox, FormDialog, FormInput, FormSelect } from '../components/common/form'
 import { EmptyState, PageHeader, SearchInput, Toolbar, usePagination } from '../components/common/page'
 import { Badge } from '../components/ui/badge'
@@ -14,7 +14,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { useData, useUser } from '../contexts/AuthContext'
 import { downloadCsv } from '../lib/export'
 import { ACCOUNT_TYPE, TRANSACTION_TYPE, optionsOf } from '../lib/labels'
-import { reconcileAccount, saveAccount, transfer } from '../lib/operations'
 import { run } from '../lib/run'
 import { transactionSign } from '../lib/selectors'
 import { cn, formatCurrency, formatDate, matches, today } from '../lib/utils'
@@ -136,8 +135,8 @@ function AccountDialog({ account, onClose }: { account?: CashAccount; onClose: (
   const type = useWatch({ control: form.control, name: 'type' })
   return (
     <FormDialog form={form} title={account ? 'Редакция' : 'Нова каса или сметка'} onClose={onClose}
-      onSubmit={(values) => { if (run((tx) => saveAccount(tx, values, account?.id), 'Записано').ok) onClose() }}>
-      <FormSelect name="buildingId" label="Сграда" options={buildingOptions} disabled={used} />
+      onSubmit={async (values) => { if ((await run('saveAccount', [values, account?.id], 'Записано')).ok) onClose() }}>
+      <BuildingField options={buildingOptions} disabled={used} />
       <FormInput name="name" label="Име" placeholder="напр. Каса в брой" />
       <FormSelect name="type" label="Вид" options={optionsOf(ACCOUNT_TYPE)} />
       {type !== 'cash' && <><FormInput name="iban" label="IBAN (по избор)" /><FormInput name="bankName" label="Банка (по избор)" /></>}
@@ -158,7 +157,7 @@ function TransferDialog({ onClose }: { onClose: () => void }) {
   const active = cashAccounts.filter((a) => a.isActive)
   return (
     <FormDialog form={form} title="Прехвърляне" description="Между каси и сметки на една сграда. Не се брои за приход или разход." submitLabel="Прехвърли" onClose={onClose}
-      onSubmit={(values) => { if (run((tx) => transfer(tx, values), 'Сумата е прехвърлена').ok) onClose() }}>
+      onSubmit={async (values) => { if ((await run('transfer', [values], 'Сумата е прехвърлена')).ok) onClose() }}>
       <FormSelect name="fromId" label="От" options={active.map(label)} onChange={() => form.setValue('toId', '')} />
       <FormSelect name="toId" label="Към" disabled={!from} options={active.filter((a) => a.buildingId === from?.buildingId && a.id !== fromId).map(label)} />
       <FormInput name="amount" label="Сума (€)" type="number" step="0.01" min={0} />
@@ -176,7 +175,7 @@ function CountDialog({ account, onClose }: { account: CashAccount; onClose: () =
   const difference = counted === '' ? 0 : Math.round(Number(counted) * 100) - recorded
   return (
     <FormDialog form={form} title={`Ревизия на „${account.name}“`} description={`По записи: ${formatCurrency(recorded)}`} submitLabel="Запиши ревизията" onClose={onClose}
-      onSubmit={(values) => { if (run((tx) => reconcileAccount(tx, account.id, values.counted, values.reason), 'Ревизията е записана').ok) onClose() }}>
+      onSubmit={async (values) => { if ((await run('reconcileAccount', [account.id, values.counted, values.reason], 'Ревизията е записана')).ok) onClose() }}>
       <FormInput name="counted" label="Преброена сума (€)" type="number" step="0.01" min={0} />
       {difference !== 0 && (
         <>

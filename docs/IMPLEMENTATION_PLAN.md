@@ -255,16 +255,8 @@ src/
 - GitHub Actions workflow for build + deploy
 - 404.html redirect for SPA routing
 
-## Demo Accounts
-| Role | Email | Password | Access |
-|------|-------|----------|--------|
-| System Admin | admin@smartvhod.bg | demo123 | All buildings, system settings |
-| Property Manager | manager@smartvhod.bg | demo123 | Assigned buildings, full management |
-| Cashier | cashier@smartvhod.bg | demo123 | Financial operations only |
-| Board Member | board@smartvhod.bg | demo123 | Reports, meetings, decisions |
-| Owner | owner@smartvhod.bg | demo123 | Own apartments, payments, meetings |
-| Resident | resident@smartvhod.bg | demo123 | Own unit info, complaints |
-| Auditor | auditor@smartvhod.bg | demo123 | Read-only financial access |
+## Accounts
+The demo accounts were removed. Accounts are now created in the app and stored in Supabase Auth, see README.md.
 
 ## Success Criteria
 - All pages load without errors

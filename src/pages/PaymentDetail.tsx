@@ -6,7 +6,6 @@ import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { useData, useUser } from '../contexts/AuthContext'
 import { PAYMENT_METHOD, PAYMENT_STATUS } from '../lib/labels'
-import { stornoPayment } from '../lib/operations'
 import { paymentLines, printReceipt } from '../lib/receipt'
 import { run } from '../lib/run'
 import { formatCurrency, formatDate, formatDateTime } from '../lib/utils'
@@ -22,7 +21,7 @@ export function PaymentDetail() {
 
   const storno = async () => {
     const reason = await confirm({ title: `Сторниране на ${payment.number}?`, description: `${formatCurrency(payment.amount)} излизат от касата и платените задължения стават отново дължими. Плащането остава в историята.`, reasonLabel: 'Причина', confirmLabel: 'Сторнирай', destructive: true })
-    if (reason !== undefined) run((tx) => stornoPayment(tx, id, reason), 'Плащането е сторнирано')
+    if (reason !== undefined) await run('stornoPayment', [id, reason], 'Плащането е сторнирано')
   }
 
   return (

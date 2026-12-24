@@ -4,13 +4,12 @@ import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Plus } from 'lucide-react'
 import { z } from 'zod'
-import { useBuildingOptions } from '../components/common/filters'
+import { BuildingField, useBuildingOptions } from '../components/common/filters'
 import { FormDialog, FormGrid, FormInput, FormPage, FormSelect } from '../components/common/form'
 import { NotFoundCard } from '../components/common/page'
 import { Button } from '../components/ui/button'
 import { useData } from '../contexts/AuthContext'
 import { EXPENSE_CATEGORY, optionsOf } from '../lib/labels'
-import { saveExpense, saveSupplier } from '../lib/operations'
 import { run } from '../lib/run'
 import { formatCurrency, today } from '../lib/utils'
 import { choice, date, euros, money, optionalChoice, optionalDate, optionalMoney, optionalPhone, optionalText, text } from '../lib/validation'
@@ -57,14 +56,14 @@ export function ExpenseForm() {
         title={expense ? `Редакция на ${expense.number}` : 'Нов разход'}
         description="Разходът се записва като неплатен. Парите излизат от касата, когато го платите."
         back={expense ? `/expenses/${id}` : '/expenses'}
-        onSubmit={(values) => {
-          const result = run((tx) => saveExpense(tx, values, id), 'Разходът е записан')
+        onSubmit={async (values) => {
+          const result = await run('saveExpense', [values, id], 'Разходът е записан')
           if (result.ok) navigate(`/expenses/${result.value.id}`)
         }}
       >
         <FormInput name="description" label="Описание" placeholder="напр. Почистване на входа, март" />
         <FormGrid>
-          <FormSelect name="buildingId" label="Сграда" options={buildingOptions} onChange={(next) => form.setValue('cashAccountId', accountsOf(next)[0]?.id ?? '')} />
+          <BuildingField options={buildingOptions} onChange={(next) => form.setValue('cashAccountId', accountsOf(next)[0]?.id ?? '')} />
           <FormSelect name="category" label="Вид" options={optionsOf(EXPENSE_CATEGORY)} />
           <div>
             <FormSelect name="supplierId" label="Доставчик (по избор)" options={[{ value: '', label: 'Без доставчик' }, ...data.suppliers.map((s) => ({ value: s.id, label: s.name }))]} />
@@ -92,8 +91,8 @@ const supplierSchema = z.object({ name: text('Въведете име'), vatNumb
 function SupplierDialog({ onClose, onSaved }: { onClose: () => void; onSaved: (id: string) => void }) {
   const form = useForm({ resolver: zodResolver(supplierSchema), defaultValues: { name: '', vatNumber: '', phone: '', contactPerson: '' } })
   return (
-    <FormDialog form={form} title="Нов доставчик" onClose={onClose} onSubmit={(values) => {
-      const result = run((tx) => saveSupplier(tx, values), 'Доставчикът е добавен')
+    <FormDialog form={form} title="Нов доставчик" onClose={onClose} onSubmit={async (values) => {
+      const result = await run('saveSupplier', [values], 'Доставчикът е добавен')
       if (result.ok) { onSaved(result.value.id); onClose() }
     }}>
       <FormInput name="name" label="Име" />

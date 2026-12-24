@@ -3,13 +3,13 @@ import { useFieldArray, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
 import { z } from 'zod'
-import { useBuildingOptions } from '../components/common/filters'
+import { BuildingField, useBuildingOptions } from '../components/common/filters'
 import { FormGrid, FormInput, FormPage, FormSelect, FormTextarea } from '../components/common/form'
 import { NotFoundCard } from '../components/common/page'
 import { Button } from '../components/ui/button'
 import { useData } from '../contexts/AuthContext'
 import { MAJORITY, MEETING_TYPE, QUORUM, optionsOf } from '../lib/labels'
-import { emptyAgendaItem, saveMeeting } from '../lib/operations'
+import { emptyAgendaItem } from '../lib/operations'
 import { run } from '../lib/run'
 import { toDateString } from '../lib/utils'
 import { choice, number, optionalText, text } from '../lib/validation'
@@ -61,15 +61,15 @@ export function MeetingForm() {
       title={meeting ? 'Редакция на събрание' : 'Ново събрание'}
       description={meeting ? undefined : 'Записва се като чернова. Собствениците го виждат, след като го обявите.'}
       back={meeting ? `/meetings/${id}` : '/meetings'}
-      onSubmit={({ quorumType: type, customPercentage, ...values }) => {
+      onSubmit={async ({ quorumType: type, customPercentage, ...values }) => {
         const quorumRule = type === 'custom' ? { type, customPercentage } : { type }
-        const result = run((tx) => saveMeeting(tx, { ...values, quorumRule }, id), 'Събранието е записано')
+        const result = await run('saveMeeting', [{ ...values, quorumRule }, id], 'Събранието е записано')
         if (result.ok) navigate(`/meetings/${result.value.id}`)
       }}
     >
       <FormInput name="title" label="Заглавие" placeholder="напр. Годишно общо събрание" />
       <FormGrid>
-        <FormSelect name="buildingId" label="Сграда" options={buildingOptions} />
+        <BuildingField options={buildingOptions} />
         <FormSelect name="meetingType" label="Вид" options={optionsOf(MEETING_TYPE)} />
         <FormInput name="scheduledAt" label="Дата и час" type="datetime-local" />
         <FormInput name="location" label="Място" />

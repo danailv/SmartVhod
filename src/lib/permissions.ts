@@ -3,7 +3,7 @@ import type { DocumentAccess, UserRole } from '../types/entities'
 export type Section =
   | 'dashboard' | 'buildings' | 'apartments' | 'owners' | 'residents' | 'fees' | 'assessments' | 'payments' | 'expenses'
   | 'accounts' | 'funds' | 'meetings' | 'voting' | 'announcements' | 'complaints' | 'documents' | 'reports' | 'audit'
-  | 'users' | 'settings' | 'myApartment' | 'myFees' | 'myPayments'
+  | 'users' | 'settings' | 'finances' | 'myApartment' | 'myFees' | 'myPayments'
 
 const MANAGE: UserRole[] = ['system_admin', 'property_manager']
 const FINANCE: UserRole[] = [...MANAGE, 'cashier']
@@ -22,7 +22,7 @@ const ACCESS: Record<Section, { view: UserRole[]; edit: UserRole[] }> = {
   expenses: { view: STAFF, edit: FINANCE },
   accounts: { view: STAFF, edit: FINANCE },
   funds: { view: STAFF, edit: FINANCE },
-  meetings: { view: [...MANAGE, 'board_member', 'auditor', 'owner'], edit: MANAGE },
+  meetings: { view: [...MANAGE, 'board_member', 'auditor', 'owner', 'resident'], edit: MANAGE },
   voting: { view: ['owner'], edit: ['owner'] },
   announcements: { view: [...FINANCE, 'board_member', 'owner', 'resident'], edit: MANAGE },
   complaints: { view: [...MANAGE, 'board_member', 'owner', 'resident'], edit: MANAGE },
@@ -31,6 +31,7 @@ const ACCESS: Record<Section, { view: UserRole[]; edit: UserRole[] }> = {
   audit: { view: [...MANAGE, 'board_member', 'auditor'], edit: [] },
   users: { view: ['system_admin'], edit: ['system_admin'] },
   settings: { view: ['system_admin'], edit: ['system_admin'] },
+  finances: { view: ['owner', 'resident'], edit: [] },
   myApartment: { view: ['owner', 'resident'], edit: [] },
   myFees: { view: ['owner'], edit: [] },
   myPayments: { view: ['owner'], edit: [] },

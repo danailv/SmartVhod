@@ -8,7 +8,6 @@ import { NotFoundCard } from '../components/common/page'
 import { Button } from '../components/ui/button'
 import { useData } from '../contexts/AuthContext'
 import { ACQUISITION, optionsOf } from '../lib/labels'
-import { saveOwner } from '../lib/operations'
 import { run } from '../lib/run'
 import { byNumber, today } from '../lib/utils'
 import { choice, date, number, optionalDate, optionalEmail, optionalText, phone, text } from '../lib/validation'
@@ -62,8 +61,8 @@ export function OwnerForm() {
       form={form}
       title={owner ? 'Редакция на собственик' : 'Нов собственик'}
       back={owner ? `/owners/${id}` : '/owners'}
-      onSubmit={({ ownerships, ...values }) => {
-        const result = run((tx) => saveOwner(tx, values, ownerships.map(({ ownershipId, ...o }) => ({ ...o, id: ownershipId })), id), 'Собственикът е записан')
+      onSubmit={async ({ ownerships, ...values }) => {
+        const result = await run('saveOwner', [values, ownerships.map(({ ownershipId, ...o }) => ({ ...o, id: ownershipId })), id], 'Собственикът е записан')
         if (result.ok) navigate(`/owners/${result.value.id}`)
       }}
     >

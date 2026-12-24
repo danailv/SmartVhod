@@ -25,22 +25,16 @@ export function GlobalSearch() {
 
   if (!canView('apartments')) return null
 
-  const buildingName = (id: string) => data.buildings.find((b) => b.id === id)?.name ?? ''
   const groups: { title: string; hits: Hit[] }[] = query.trim().length < 2 ? [] : [
     {
       title: 'Апартаменти',
       hits: data.apartments.filter((a) => matches(query, a.number, apartmentOwnerNames(data, a.id))).slice(0, LIMIT)
-        .map((a) => ({ path: `/apartments/${a.id}`, title: a.number, detail: `${buildingName(a.buildingId)}, ${apartmentOwnerNames(data, a.id)}` })),
+        .map((a) => ({ path: `/apartments/${a.id}`, title: a.number, detail: apartmentOwnerNames(data, a.id) })),
     },
     {
       title: 'Собственици',
       hits: data.owners.filter((o) => matches(query, ownerName(o), o.email, o.phone)).slice(0, LIMIT)
         .map((o) => ({ path: `/owners/${o.id}`, title: ownerName(o), detail: o.phone })),
-    },
-    {
-      title: 'Сгради',
-      hits: canView('buildings') ? data.buildings.filter((b) => matches(query, b.name, b.address, b.city)).slice(0, LIMIT)
-        .map((b) => ({ path: `/buildings/${b.id}`, title: b.name, detail: `${b.address}, ${b.city}` })) : [],
     },
     {
       title: 'Плащания',
@@ -58,7 +52,7 @@ export function GlobalSearch() {
         onChange={(e) => { setQuery(e.target.value); setOpen(true) }}
         onFocus={() => setOpen(true)}
         placeholder="Търсене..."
-        aria-label="Търсене на апартамент, собственик, сграда или плащане"
+        aria-label="Търсене на апартамент, собственик или плащане"
         className="h-9 w-full rounded-md border border-input bg-card pl-9 pr-3 text-sm focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
       />
       {open && query.trim().length >= 2 && (

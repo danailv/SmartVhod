@@ -1,16 +1,16 @@
 import { useState } from 'react'
 import { Download, Printer } from 'lucide-react'
+import { ReportTable, reportCell } from '../components/common/report-table'
 import { BuildingFilter } from '../components/common/filters'
 import { EmptyState, PageHeader, Toolbar } from '../components/common/page'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Input } from '../components/ui/input'
 import { Select } from '../components/ui/select'
-import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '../components/ui/table'
 import { useData } from '../contexts/AuthContext'
 import { downloadCsv, escapeHtml, htmlTable, printDocument } from '../lib/export'
 import { REPORTS } from '../lib/reports'
-import { cn, currentPeriod, endOfPeriod, formatCurrency, formatDate, lastPeriods } from '../lib/utils'
+import { currentPeriod, endOfPeriod, formatDate, lastPeriods } from '../lib/utils'
 
 const NAMES: Record<keyof typeof REPORTS, string> = {
   monthly: 'Приходи и разходи', expenses: 'Разходи по видове', debts: 'Задължения', collection: 'Събираемост', accounts: 'Каси и сметки', payments: 'Плащания', funds: 'Целеви фондове',
@@ -18,7 +18,6 @@ const NAMES: Record<keyof typeof REPORTS, string> = {
 /** These show the situation today, so a period does not apply */
 const CURRENT: (keyof typeof REPORTS)[] = ['debts', 'funds']
 
-const cell = (value: string | number) => (typeof value === 'number' ? formatCurrency(value) : value)
 
 export function Reports() {
   const data = useData()
@@ -35,7 +34,7 @@ export function Reports() {
     <div className="space-y-6">
       <PageHeader title="Отчети" actions={<>
         <Button variant="outline" disabled={!report.rows.length} onClick={() => downloadCsv(`otchet-${kind}`, report.header, all.map((r) => r.map((v) => (typeof v === 'number' ? v / 100 : v))))}><Download /> Excel (CSV)</Button>
-        <Button variant="outline" disabled={!report.rows.length} onClick={() => printDocument(report.title, `<p>${escapeHtml(buildingName)}${usesPeriod ? `<br>Период: ${formatDate(from)} – ${formatDate(to)}` : ''}</p>${report.note ? `<p>${escapeHtml(report.note)}</p>` : ''}${htmlTable(report.header, all.map((r) => r.map(cell)))}`)}><Printer /> Печат / PDF</Button>
+        <Button variant="outline" disabled={!report.rows.length} onClick={() => printDocument(report.title, `<p>${escapeHtml(buildingName)}${usesPeriod ? `<br>Период: ${formatDate(from)} – ${formatDate(to)}` : ''}</p>${report.note ? `<p>${escapeHtml(report.note)}</p>` : ''}${htmlTable(report.header, all.map((r) => r.map(reportCell)))}`)}><Printer /> Печат / PDF</Button>
       </>} />
       <Toolbar>
         <Select aria-label="Отчет" className="sm:w-60" options={Object.entries(NAMES).map(([value, label]) => ({ value, label }))} value={kind} onValueChange={(v) => setKind(v as typeof kind)} />
@@ -51,13 +50,7 @@ export function Reports() {
       <Card>
         <CardHeader><CardTitle>{report.title}</CardTitle>{report.note && <p className="text-sm text-muted-foreground">{report.note}</p>}</CardHeader>
         {report.rows.length === 0 ? <CardContent><EmptyState title="Няма данни за избрания период." /></CardContent> : (
-          <Table>
-            <TableHeader><TableRow>{report.header.map((h, i) => <TableHead key={h} className={cn(typeof report.rows[0]?.[i] === 'number' && 'text-right')}>{h}</TableHead>)}</TableRow></TableHeader>
-            <TableBody>
-              {report.rows.map((row, index) => <TableRow key={index}>{row.map((v, i) => <TableCell key={i} className={cn(typeof v === 'number' && 'whitespace-nowrap text-right tabular-nums')}>{cell(v)}</TableCell>)}</TableRow>)}
-            </TableBody>
-            {report.total && <TableFooter><TableRow>{report.total.map((v, i) => <TableCell key={i} className={cn('font-semibold', typeof v === 'number' && 'whitespace-nowrap text-right tabular-nums')}>{cell(v)}</TableCell>)}</TableRow></TableFooter>}
-          </Table>
+          <ReportTable report={report} />
         )}
       </Card>
     </div>

@@ -5,7 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { z } from 'zod'
 import { useConfirm } from '../components/common/confirm'
-import { useBuildingOptions } from '../components/common/filters'
+import { BuildingField, useBuildingOptions } from '../components/common/filters'
 import { FormCheckbox, FormDialog, FormInput, FormSelect } from '../components/common/form'
 import { EmptyState, PageHeader } from '../components/common/page'
 import { Badge } from '../components/ui/badge'
@@ -15,7 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { useData, useUser } from '../contexts/AuthContext'
 import { CALCULATION, FEE_CATEGORY, optionsOf } from '../lib/labels'
-import { deleteFeeRule, deleteFeeType, describeRates, saveFeeRule } from '../lib/operations'
+import { describeRates } from '../lib/operations'
 import { run } from '../lib/run'
 import { choice, euros, optionalMoney } from '../lib/validation'
 import type { FeeRule, FeeType } from '../types/entities'
@@ -31,11 +31,11 @@ export function Fees() {
 
   const removeType = async (fee: FeeType) => {
     const answer = await confirm({ title: `Изтриване на „${fee.name}“?`, description: 'Правилата към тази такса също ще бъдат изтрити.', confirmLabel: 'Изтрий', destructive: true })
-    if (answer !== undefined) run((tx) => deleteFeeType(tx, fee.id), 'Таксата е изтрита')
+    if (answer !== undefined) await run('deleteFeeType', [fee.id], 'Таксата е изтрита')
   }
   const removeRule = async (rule: FeeRule) => {
     const answer = await confirm({ title: 'Изтриване на правилото?', description: 'Вече направените начисления няма да се променят.', confirmLabel: 'Изтрий', destructive: true })
-    if (answer !== undefined) run((tx) => deleteFeeRule(tx, rule.id), 'Правилото е изтрито')
+    if (answer !== undefined) await run('deleteFeeRule', [rule.id], 'Правилото е изтрито')
   }
 
   return (
@@ -135,9 +135,9 @@ function RuleDialog({ rule, onClose }: { rule?: FeeRule; onClose: () => void }) 
       form={form}
       title={rule ? 'Редакция на правило' : 'Ново правило'}
       onClose={onClose}
-      onSubmit={(values) => { if (run((tx) => saveFeeRule(tx, values, rule?.id), 'Правилото е записано').ok) onClose() }}
+      onSubmit={async (values) => { if ((await run('saveFeeRule', [values, rule?.id], 'Правилото е записано')).ok) onClose() }}
     >
-      <FormSelect name="buildingId" label="Сграда" options={buildingOptions} />
+      <BuildingField options={buildingOptions} />
       <FormSelect name="feeTypeId" label="Такса" options={feeTypes.filter((f) => f.isActive || f.id === rule?.feeTypeId).map((f) => ({ value: f.id, label: f.name }))}
         onChange={(id) => { const fee = feeTypes.find((f) => f.id === id); if (fee && !rule) form.setValue('calculationMethod', fee.defaultCalculationMethod) }} />
       <FormSelect name="calculationMethod" label="Изчисление" options={optionsOf(CALCULATION)} />

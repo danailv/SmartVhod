@@ -2,11 +2,11 @@ import { useNavigate } from 'react-router-dom'
 import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { useBuildingOptions } from '../components/common/filters'
+import { BuildingField, useBuildingOptions } from '../components/common/filters'
 import { FormGrid, FormInput, FormPage, FormSelect } from '../components/common/form'
 import { useData } from '../contexts/AuthContext'
 import { DISTRIBUTION, optionsOf } from '../lib/labels'
-import { calculateAssessment, generateAssessment, type AssessmentInput } from '../lib/operations'
+import { calculateAssessment, type AssessmentInput } from '../lib/operations'
 import { run } from '../lib/run'
 import { byNumber, currentPeriod, endOfPeriod, formatCurrency, sum } from '../lib/utils'
 import { choice, date, money, period } from '../lib/validation'
@@ -52,13 +52,13 @@ export function AssessmentForm() {
       title="Ново начисление"
       back="/assessments"
       submitLabel="Начисли"
-      onSubmit={(output) => {
-        const result = run((tx) => generateAssessment(tx, toInput(output)), 'Таксата е начислена')
+      onSubmit={async (output) => {
+        const result = await run('generateAssessment', [toInput(output)], 'Таксата е начислена')
         if (result.ok) navigate(`/assessments/${result.value.id}`)
       }}
     >
       <FormGrid>
-        <FormSelect name="buildingId" label="Сграда" options={buildingOptions} />
+        <BuildingField options={buildingOptions} />
         <FormSelect name="feeTypeId" label="Такса" options={data.feeTypes.filter((f) => f.isActive).map((f) => ({ value: f.id, label: f.name }))} />
         <FormInput name="period" label="За месец" type="month" />
         <FormInput name="dueDate" label="Платима до" type="date" />

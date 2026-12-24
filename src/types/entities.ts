@@ -25,6 +25,12 @@ export interface User extends Base {
   ownerId?: string
   residentId?: string
   isActive: boolean
+  /** Id of the login in Supabase */
+  authId?: string
+  /** Set while the user still has the temporary password */
+  mustChangePassword?: boolean
+  /** Set while someone who signed up waits for the administrator. They see no data until then. */
+  request?: { role: 'owner' | 'resident'; apartment: string }
 }
 
 export interface Building extends Base {
@@ -366,8 +372,6 @@ export interface Document extends Base {
   accessLevel: DocumentAccess
   fileName: string
   fileSize: number
-  /** data: URL, kept in the browser because the prototype has no server */
-  content: string
   uploadedBy: string
 }
 

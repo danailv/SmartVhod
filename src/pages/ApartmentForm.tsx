@@ -3,13 +3,12 @@ import { useFieldArray, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Plus, Trash2 } from 'lucide-react'
 import { z } from 'zod'
-import { useBuildingOptions } from '../components/common/filters'
+import { BuildingField, useBuildingOptions } from '../components/common/filters'
 import { FormGrid, FormInput, FormPage, FormSelect } from '../components/common/form'
 import { NotFoundCard } from '../components/common/page'
 import { Button } from '../components/ui/button'
 import { useData } from '../contexts/AuthContext'
 import { APARTMENT_STATUS, APARTMENT_TYPE, optionsOf } from '../lib/labels'
-import { saveApartment } from '../lib/operations'
 import { run } from '../lib/run'
 import { currentOwnerships, ownerName } from '../lib/selectors'
 import { choice, integer, number, text } from '../lib/validation'
@@ -38,7 +37,7 @@ export function ApartmentForm() {
     resolver: zodResolver(schema),
     defaultValues: {
       buildingId: apartment?.buildingId ?? params.get('building') ?? (buildingOptions.length === 1 ? buildingOptions[0]!.value : ''),
-      entranceId: apartment?.entranceId ?? '', number: apartment?.number ?? '', floor: apartment?.floor ?? 1, roomCount: apartment?.roomCount ?? 2,
+      entranceId: apartment?.entranceId ?? (data.entrances.length === 1 ? data.entrances[0]!.id : ''), number: apartment?.number ?? '', floor: apartment?.floor ?? 1, roomCount: apartment?.roomCount ?? 2,
       area: apartment?.area ?? '', idealParts: apartment?.idealParts ?? '', type: apartment?.type ?? 'residential', status: apartment?.status ?? 'occupied',
       owners: apartment ? currentOwnerships(data, apartment.id).map((o) => ({ ownerId: o.ownerId, share: o.share as unknown })) : [],
     },
@@ -52,13 +51,13 @@ export function ApartmentForm() {
       form={form}
       title={apartment ? `Редакция на ап. ${apartment.number}` : 'Нов апартамент'}
       back={apartment ? `/apartments/${id}` : '/apartments'}
-      onSubmit={({ owners, ...values }) => {
-        const result = run((tx) => saveApartment(tx, values, owners, id), 'Апартаментът е записан')
+      onSubmit={async ({ owners, ...values }) => {
+        const result = await run('saveApartment', [values, owners, id], 'Апартаментът е записан')
         if (result.ok) navigate(`/apartments/${result.value.id}`)
       }}
     >
       <FormGrid>
-        <FormSelect name="buildingId" label="Сграда" options={buildingOptions} onChange={() => form.setValue('entranceId', '')} />
+        <BuildingField options={buildingOptions} onChange={() => form.setValue('entranceId', '')} />
         <FormSelect name="entranceId" label="Вход" disabled={!buildingId} options={data.entrances.filter((e) => e.buildingId === buildingId).map((e) => ({ value: e.id, label: e.name }))} />
         <FormInput name="number" label="Номер" placeholder="напр. А-12" />
         <FormInput name="floor" label="Етаж" type="number" />

@@ -3,7 +3,7 @@ import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Pencil, PiggyBank, Plus } from 'lucide-react'
 import { z } from 'zod'
-import { useBuildingOptions } from '../components/common/filters'
+import { BuildingField, useBuildingOptions } from '../components/common/filters'
 import { FormCheckbox, FormDialog, FormInput, FormSelect, FormTextarea } from '../components/common/form'
 import { EmptyState, PageHeader } from '../components/common/page'
 import { Badge } from '../components/ui/badge'
@@ -11,7 +11,6 @@ import { Button } from '../components/ui/button'
 import { Card, CardContent } from '../components/ui/card'
 import { Progress } from '../components/ui/progress'
 import { useData, useUser } from '../contexts/AuthContext'
-import { contributeToFund, saveFund } from '../lib/operations'
 import { run } from '../lib/run'
 import { formatCurrency, formatDate, formatPercent } from '../lib/utils'
 import { choice, euros, money, optionalDate, optionalMoney, optionalText, text } from '../lib/validation'
@@ -93,9 +92,9 @@ function FundDialog({ fund, onClose }: { fund?: TargetFund; onClose: () => void 
   const buildingId = useWatch({ control: form.control, name: 'buildingId' })
   return (
     <FormDialog form={form} title={fund ? 'Редакция на фонд' : 'Нов целеви фонд'} onClose={onClose}
-      onSubmit={(values) => { if (run((tx) => saveFund(tx, values, fund?.id), 'Фондът е записан').ok) onClose() }}>
+      onSubmit={async (values) => { if ((await run('saveFund', [values, fund?.id], 'Фондът е записан')).ok) onClose() }}>
       <FormInput name="name" label="Име" placeholder="напр. Ремонт на покрива" />
-      <FormSelect name="buildingId" label="Сграда" disabled={!!fund} options={buildingOptions} onChange={() => form.setValue('cashAccountId', '')} />
+      <BuildingField disabled={!!fund} options={buildingOptions} onChange={() => form.setValue('cashAccountId', '')} />
       <FormInput name="targetAmount" label="Необходима сума (€)" type="number" step="0.01" min={0} />
       <FormInput name="initialAmount" label="Вече събрани преди въвеждането (€)" type="number" step="0.01" min={0} />
       <FormInput name="targetDate" label="Срок (по избор)" type="date" />
@@ -113,7 +112,7 @@ function ContributeDialog({ fund, onClose }: { fund: TargetFund; onClose: () => 
   const form = useForm({ resolver: zodResolver(contributeSchema), defaultValues: { fromId: '', amount: '' as unknown } })
   return (
     <FormDialog form={form} title={`Вноска във „${fund.name}“`} submitLabel="Внеси" onClose={onClose}
-      onSubmit={(values) => { if (run((tx) => contributeToFund(tx, fund.id, values.fromId, values.amount), 'Вноската е записана').ok) onClose() }}>
+      onSubmit={async (values) => { if ((await run('contributeToFund', [fund.id, values.fromId, values.amount], 'Вноската е записана')).ok) onClose() }}>
       <FormSelect name="fromId" label="От" options={cashAccounts.filter((a) => a.buildingId === fund.buildingId && a.isActive && a.id !== fund.cashAccountId).map((a) => ({ value: a.id, label: `${a.name} (${formatCurrency(ledger.balanceByAccount.get(a.id) ?? 0)})` }))} />
       <FormInput name="amount" label="Сума (€)" type="number" step="0.01" min={0} />
     </FormDialog>

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { FormProvider, useController, type FieldValues, type UseFormReturn } from 'react-hook-form'
+import { FormProvider, useController, useFormState, type FieldValues, type UseFormReturn } from 'react-hook-form'
+import { Loader2 } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Card, CardContent, CardFooter } from '../ui/card'
 import { Checkbox } from '../ui/checkbox'
@@ -59,15 +60,22 @@ export function FormCheckbox({ name, label }: { name: string; label: string }) {
   )
 }
 
+/** Off while saving, so a second click cannot save twice */
+function SubmitButton({ label }: { label: string }) {
+  const { isSubmitting } = useFormState()
+  return <Button type="submit" disabled={isSubmitting} aria-busy={isSubmitting}>{isSubmitting && <Loader2 className="animate-spin" />}{label}</Button>
+}
+
 export const FormGrid = ({ children }: { children: ReactNode }) => <div className="grid items-start gap-4 sm:grid-cols-2">{children}</div>
 
 /** A page with one form: title, fields, cancel and save */
 export function FormPage<Input extends FieldValues, Output>({ form, onSubmit, title, description, back, submitLabel = 'Запази', children }: {
   form: UseFormReturn<Input, unknown, Output>
-  onSubmit: (values: Output) => void
+  onSubmit: (values: Output) => void | Promise<void>
   title: string
   description?: string
-  back: string
+  /** Left out when there is nowhere to go back to */
+  back?: string
   submitLabel?: string
   children: ReactNode
 }) {
@@ -79,8 +87,8 @@ export function FormPage<Input extends FieldValues, Output>({ form, onSubmit, ti
           <Card>
             <CardContent className="space-y-6 pt-4 sm:pt-6">{children}</CardContent>
             <CardFooter className="justify-end gap-2 border-t pt-4 sm:pt-4">
-              <Button type="button" variant="outline" asChild><Link to={back}>Отказ</Link></Button>
-              <Button type="submit">{submitLabel}</Button>
+              {back && <Button type="button" variant="outline" asChild><Link to={back}>Отказ</Link></Button>}
+              <SubmitButton label={submitLabel} />
             </CardFooter>
           </Card>
         </form>
@@ -92,7 +100,7 @@ export function FormPage<Input extends FieldValues, Output>({ form, onSubmit, ti
 /** The same in a dialog. Render it only while it is open, so it starts with fresh values. */
 export function FormDialog<Input extends FieldValues, Output>({ form, onSubmit, title, description, onClose, submitLabel = 'Запази', children }: {
   form: UseFormReturn<Input, unknown, Output>
-  onSubmit: (values: Output) => void
+  onSubmit: (values: Output) => void | Promise<void>
   title: string
   description?: string
   onClose: () => void
@@ -111,7 +119,7 @@ export function FormDialog<Input extends FieldValues, Output>({ form, onSubmit, 
             {children}
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="outline" onClick={onClose}>Отказ</Button>
-              <Button type="submit">{submitLabel}</Button>
+              <SubmitButton label={submitLabel} />
             </div>
           </form>
         </FormProvider>
