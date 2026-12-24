@@ -1,9 +1,9 @@
 import { useNavigate } from 'react-router-dom'
 import { Bell, LogOut, Menu, Moon, Settings, Sun, User } from 'lucide-react'
-import { useAuth, useData, useUser } from '../../contexts/AuthContext'
+import { useData, useUser } from '../../contexts/AuthContext'
 import { ROLE } from '../../lib/labels'
-import { markAnnouncementsRead } from '../../lib/operations'
 import { run } from '../../lib/run'
+import { signOut } from '../../lib/session'
 import { useTheme } from '../../lib/theme'
 import { cn, formatDate } from '../../lib/utils'
 import { Button } from '../ui/button'
@@ -11,12 +11,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { GlobalSearch } from './GlobalSearch'
 
 export function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
-  const { logout } = useAuth()
-  const { user, role, canView } = useUser()
-  const { announcements } = useData()
+  const { user, role, canView, canEdit } = useUser()
+  const { announcements, users } = useData()
   const { dark, setDark } = useTheme()
   const navigate = useNavigate()
   const recent = [...announcements].sort((a, b) => b.publishAt.localeCompare(a.publishAt)).slice(0, 5)
+  const waiting = canEdit('users') ? users.filter((u) => u.request).length : 0
   const unread = announcements.filter((a) => !a.readBy.includes(user.id))
 
   return (
@@ -27,11 +27,11 @@ export function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
         {canView('announcements') && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="relative" aria-label={`Известия, ${unread.length} непрочетени`}>
+              <Button variant="ghost" size="icon" className="relative" aria-label={`Известия, ${unread.length + waiting} непрочетени`}>
                 <Bell />
-                {unread.length > 0 && (
+                {unread.length + waiting > 0 && (
                   <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-destructive-foreground">
-                    {unread.length}
+                    {unread.length + waiting}
                   </span>
                 )}
               </Button>
@@ -39,7 +39,8 @@ export function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
             <DropdownMenuContent align="end" className="w-80 max-w-[calc(100vw-2rem)]">
               <DropdownMenuLabel>Известия</DropdownMenuLabel>
               <DropdownMenuSeparator />
-              {recent.length === 0 && <p className="p-3 text-sm text-muted-foreground">Няма известия.</p>}
+              {waiting > 0 && <DropdownMenuItem className="font-semibold" onSelect={() => navigate('/users')}>{waiting === 1 ? '1 човек чака одобрение' : `${waiting} души чакат одобрение`}</DropdownMenuItem>}
+              {recent.length === 0 && waiting === 0 && <p className="p-3 text-sm text-muted-foreground">Няма известия.</p>}
               {recent.map((a) => {
                 const isUnread = !a.readBy.includes(user.id)
                 return (
@@ -47,7 +48,7 @@ export function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
                     key={a.id}
                     className="flex-col items-start gap-0.5"
                     onSelect={() => {
-                      if (isUnread) run((tx) => markAnnouncementsRead(tx, [a.id]))
+                      if (isUnread) void run('markAnnouncementsRead', [[a.id]])
                       navigate(`/announcements#${a.id}`)
                     }}
                   >
@@ -61,7 +62,7 @@ export function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
               })}
               <DropdownMenuSeparator />
               {unread.length > 0 && (
-                <DropdownMenuItem onSelect={() => run((tx) => markAnnouncementsRead(tx, unread.map((a) => a.id)))}>Маркирай всички като прочетени</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => run('markAnnouncementsRead', [unread.map((a) => a.id)])}>Маркирай всички като прочетени</DropdownMenuItem>
               )}
               <DropdownMenuItem onSelect={() => navigate('/announcements')}>Всички обявления</DropdownMenuItem>
             </DropdownMenuContent>
@@ -83,7 +84,7 @@ export function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
             <DropdownMenuItem onSelect={() => navigate('/profile')}><User className="mr-2 h-4 w-4" /> Профил</DropdownMenuItem>
             {canView('settings') && <DropdownMenuItem onSelect={() => navigate('/settings')}><Settings className="mr-2 h-4 w-4" /> Настройки</DropdownMenuItem>}
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={logout}><LogOut className="mr-2 h-4 w-4" /> Изход</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void signOut()}><LogOut className="mr-2 h-4 w-4" /> Изход</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

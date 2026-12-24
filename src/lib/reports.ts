@@ -97,7 +97,7 @@ export function accountReport(input: ReportInput): Report {
     const opening = account.initialBalance + signed(own.filter((t) => t.date.slice(0, 10) < input.from))
     const period = own.filter((t) => inRange(t.date, input))
     const incoming = signed(period.filter((t) => t.amount * transactionSign(t) > 0))
-    const outgoing = -signed(period.filter((t) => t.amount * transactionSign(t) < 0))
+    const outgoing = 0 - signed(period.filter((t) => t.amount * transactionSign(t) < 0))
     return [account.name, opening, incoming, outgoing, opening + incoming - outgoing] as const
   })
   const column = (index: 1 | 2 | 3 | 4) => sum(rows, (r) => r[index])

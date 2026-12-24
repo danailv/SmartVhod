@@ -14,7 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { useData, useUser } from '../contexts/AuthContext'
 import { escapeHtml, htmlTable, printDocument } from '../lib/export'
 import { MAJORITY, MEETING_STATUS, MEETING_TYPE, QUORUM } from '../lib/labels'
-import { cancelMeeting, completeMeeting, isVotingOpen, publishMeeting, setAttendance, startMeeting, toggleDecision } from '../lib/operations'
+import { isVotingOpen } from '../lib/operations'
 import { run } from '../lib/run'
 import { apartmentOwnerNames, quorum, voteResult } from '../lib/selectors'
 import { byNumber, formatDateTime, formatPercent } from '../lib/utils'
@@ -30,7 +30,8 @@ export function MeetingDetail() {
   if (!meeting) return <NotFoundCard back="/meetings" title="Събранието не е намерено" />
 
   const editable = canEdit('meetings')
-  const isOwner = role === 'owner'
+  // Owners and residents see the decisions, not who came and how each one voted
+  const isPrivate = role === 'owner' || role === 'resident'
   const open = isVotingOpen(meeting)
   const { represented, required, reached } = quorum(meeting)
   const apartments = data.apartments.filter((a) => a.buildingId === meeting.buildingId).sort(byNumber)
@@ -39,10 +40,10 @@ export function MeetingDetail() {
   const building = data.buildings.find((b) => b.id === meeting.buildingId)
 
   const publish = async () => {
-    if (await confirm({ title: 'Обявяване на събранието?', description: 'Собствениците ще получат покана в обявленията и ще могат да гласуват.', confirmLabel: 'Обяви' }) !== undefined) run((tx) => publishMeeting(tx, id), 'Събранието е обявено')
+    if (await confirm({ title: 'Обявяване на събранието?', description: 'Собствениците ще получат покана в обявленията и ще могат да гласуват.', confirmLabel: 'Обяви' }) !== undefined) await run('publishMeeting', [id], 'Събранието е обявено')
   }
   const cancel = async () => {
-    if (await confirm({ title: 'Отмяна на събранието?', confirmLabel: 'Отмени събранието', destructive: true }) !== undefined) run((tx) => cancelMeeting(tx, id), 'Събранието е отменено')
+    if (await confirm({ title: 'Отмяна на събранието?', confirmLabel: 'Отмени събранието', destructive: true }) !== undefined) await run('cancelMeeting', [id], 'Събранието е отменено')
   }
   const complete = async () => {
     const notes = await confirm({
@@ -50,7 +51,7 @@ export function MeetingDetail() {
       description: reached ? 'Гласовете се заключват и решенията се записват.' : `Няма кворум (${formatPercent(represented)} от нужните ${formatPercent(required)}). Нито едно решение няма да бъде прието.`,
       reasonLabel: 'Бележки към протокола (по избор)', reasonOptional: true, confirmLabel: 'Приключи',
     })
-    if (notes !== undefined) run((tx) => completeMeeting(tx, id, notes), 'Събранието е приключено')
+    if (notes !== undefined) await run('completeMeeting', [id, notes], 'Събранието е приключено')
   }
 
   const printProtocol = () => printDocument(`Протокол: ${meeting.title}`, `
@@ -77,10 +78,10 @@ export function MeetingDetail() {
         back="/meetings"
         badge={<StatusBadge status={MEETING_STATUS[meeting.status]} />}
         actions={<>
-          {isOwner && open && <Button asChild><Link to="/voting"><Check /> Гласувай</Link></Button>}
-          {!isOwner && meeting.status === 'completed' && <Button variant="outline" onClick={printProtocol}><Printer /> Протокол</Button>}
+          {role === 'owner' && open && <Button asChild><Link to="/voting"><Check /> Гласувай</Link></Button>}
+          {!isPrivate && meeting.status === 'completed' && <Button variant="outline" onClick={printProtocol}><Printer /> Протокол</Button>}
           {editable && meeting.status === 'draft' && <Button onClick={publish}><Megaphone /> Обяви</Button>}
-          {editable && meeting.status === 'published' && <Button onClick={() => run((tx) => startMeeting(tx, id), 'Събранието е открито')}><Play /> Открий</Button>}
+          {editable && meeting.status === 'published' && <Button onClick={() => run('startMeeting', [id], 'Събранието е открито')}><Play /> Открий</Button>}
           {editable && meeting.status === 'in_progress' && <Button onClick={complete}><CheckCircle2 /> Приключи</Button>}
           {editable && (meeting.status === 'draft' || meeting.status === 'published') && !hasVotes && <Button variant="outline" asChild><Link to={`/meetings/${id}/edit`}><Pencil /> Редакция</Link></Button>}
           {editable && meeting.status !== 'completed' && meeting.status !== 'cancelled' && <Button variant="outline" onClick={cancel}><Ban /> Отмени</Button>}
@@ -104,7 +105,7 @@ export function MeetingDetail() {
       <Tabs defaultValue="agenda">
         <TabsList>
           <TabsTrigger value="agenda">Дневен ред</TabsTrigger>
-          {!isOwner && meeting.status !== 'draft' && <TabsTrigger value="attendance">Присъствие ({present.length})</TabsTrigger>}
+          {!isPrivate && meeting.status !== 'draft' && <TabsTrigger value="attendance">Присъствие ({present.length})</TabsTrigger>}
           {meeting.decisions.length > 0 && <TabsTrigger value="decisions">Решения</TabsTrigger>}
         </TabsList>
         <TabsContent value="agenda" className="space-y-3">
@@ -114,9 +115,9 @@ export function MeetingDetail() {
                 <h2 className="font-medium">{index + 1}. {item.title}</h2>
                 {item.description && <p className="mt-1 whitespace-pre-line text-sm text-muted-foreground">{item.description}</p>}
                 {item.type === 'info' && <p className="mt-1 text-sm text-muted-foreground">Само за информация, не се гласува.</p>}
-                {item.type === 'vote' && (isOwner || meeting.status === 'draft') && <p className="mt-1 text-sm text-muted-foreground">Приема се с: {MAJORITY[item.majority].toLowerCase()}.</p>}
+                {item.type === 'vote' && (isPrivate || meeting.status === 'draft') && <p className="mt-1 text-sm text-muted-foreground">Приема се с: {MAJORITY[item.majority].toLowerCase()}.</p>}
               </div>
-              {item.type === 'vote' && !isOwner && meeting.status !== 'draft' && <VoteTally meeting={meeting} item={item} />}
+              {item.type === 'vote' && !isPrivate && meeting.status !== 'draft' && <VoteTally meeting={meeting} item={item} />}
               {item.type === 'vote' && editable && open && (
                 <>
                   <Button variant="outline" size="sm" aria-expanded={votingItem === item.id} onClick={() => setVotingItem(votingItem === item.id ? undefined : item.id)}>{votingItem === item.id ? 'Скрий гласовете' : 'Въведи гласове'}</Button>
@@ -135,7 +136,7 @@ export function MeetingDetail() {
             </CardContent></Card>
           ))}
         </TabsContent>
-        {!isOwner && (
+        {!isPrivate && (
           <TabsContent value="attendance">
             <Card>
               <CardHeader><CardTitle>Присъстващи и упълномощени</CardTitle></CardHeader>
@@ -162,7 +163,7 @@ export function MeetingDetail() {
                 {d.passed ? (
                   <span className="flex items-center gap-2">
                     <Badge variant={d.status === 'completed' ? 'success' : 'warning'}>{d.status === 'completed' ? 'Изпълнено' : 'Прието, чака изпълнение'}</Badge>
-                    {editable && <Button size="sm" variant="outline" onClick={() => run((tx) => toggleDecision(tx, id, d.id), 'Решението е обновено')}>{d.status === 'completed' ? 'Върни за изпълнение' : 'Отбележи като изпълнено'}</Button>}
+                    {editable && <Button size="sm" variant="outline" onClick={() => run('toggleDecision', [id, d.id], 'Решението е обновено')}>{d.status === 'completed' ? 'Върни за изпълнение' : 'Отбележи като изпълнено'}</Button>}
                   </span>
                 ) : <Badge variant="secondary">Не е прието</Badge>}
               </li>
@@ -177,7 +178,7 @@ export function MeetingDetail() {
 function AttendanceRow({ meeting, apartment, owner, editable }: { meeting: Meeting; apartment: { id: string; number: string; idealParts: number }; owner: string; editable: boolean }) {
   const entry = meeting.attendance.find((a) => a.apartmentId === apartment.id)
   const [proxy, setProxy] = useState(entry?.proxyName ?? '')
-  const save = (present: boolean) => run((tx) => setAttendance(tx, meeting.id, apartment.id, present, proxy))
+  const save = (present: boolean) => run('setAttendance', [meeting.id, apartment.id, present, proxy])
   return (
     <li className="flex flex-col justify-between gap-2 py-2.5 sm:flex-row sm:items-center">
       <label className="flex items-center gap-3">

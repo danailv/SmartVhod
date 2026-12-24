@@ -1,15 +1,23 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { AppState } from '../types/entities'
-import { DataService, emptyState, type Actor, type Tx } from './data-service'
+import { applyOperation, emptyState, parseState, type Actor, type Tx } from './tx'
 import * as ops from './operations'
 import { createSampleData } from './sample-data'
-import { apartmentBalance, cashFlow, getLedger, itemDue, quorum, userBuildings, voteResult } from './selectors'
+import { apartmentBalance, cashFlow, getLedger, itemDue, quorum, voteResult } from './selectors'
 import { endOfPeriod, splitAmount, sum, today } from './utils'
 
 const manager: Actor = { id: 'manager', name: 'Домоуправител', role: 'property_manager' }
 const base = { createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }
 
-let service: DataService
+let state: AppState
+const service = {
+  getState: () => state,
+  transact: <T>(operation: (tx: Tx) => T, actor: Actor): T => {
+    const result = applyOperation(state, actor, operation)
+    state = result.state
+    return result.value
+  },
+}
 const run = <T>(operation: (tx: Tx) => T): T => service.transact(operation, manager)
 const ledger = () => getLedger(service.getState())
 const balance = (id: string) => ledger().balanceByAccount.get(id)
@@ -49,7 +57,7 @@ const pay = (amount: number, extra: Partial<ops.PaymentInput> = {}) =>
 const expense = (amount: number) =>
   run((tx) => ops.saveExpense(tx, { buildingId: 'b', cashAccountId: 'cash', amount, vatAmount: 0, date: today(), category: 'other', description: 'Разход' }))
 
-beforeEach(() => { service = new DataService(undefined, fixture()) })
+beforeEach(() => { state = fixture() })
 
 describe('required financial scenarios (SRS 9.2)', () => {
   it('1: 500 + 100 income - 50 expense = 550', () => {
@@ -214,11 +222,11 @@ describe('meetings', () => {
 
 describe('storage and demo data', () => {
   it('restores an export and rejects other files', () => {
-    const json = service.exportJson()
+    const json = JSON.stringify(state)
     charge()
-    service.importJson(json)
+    state = parseState(JSON.parse(json))
     expect(service.getState().assessments).toHaveLength(0)
-    expect(() => service.importJson('{"users":[]}')).toThrow()
+    expect(() => parseState({ users: [] })).toThrow()
   })
 
   it('has consistent demo data', () => {
@@ -232,13 +240,5 @@ describe('storage and demo data', () => {
     for (const payment of state.payments) expect(sum(payment.allocations, (a) => a.amount)).toBeLessThanOrEqual(payment.amount)
     expect(state.payments.every((p) => p.paymentDate <= today())).toBe(true)
     expect(JSON.stringify(state).length).toBeLessThan(2_000_000)
-  })
-
-  it('limits people to their own buildings', () => {
-    const state = createSampleData()
-    const names = (id: string) => userBuildings(state, state.users.find((u) => u.id === id)!).map((b) => b.id)
-    expect(names('usr-cashier')).toEqual(['bld-1'])
-    expect(names('usr-resident')).toEqual(['bld-1'])
-    expect(names('usr-admin')).toEqual(['bld-1', 'bld-2'])
   })
 })

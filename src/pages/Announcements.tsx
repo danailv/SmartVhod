@@ -9,7 +9,6 @@ import { Button } from '../components/ui/button'
 import { Card, CardContent } from '../components/ui/card'
 import { useData, useUser } from '../contexts/AuthContext'
 import { ANNOUNCEMENT_TYPE, ROLE, optionsOf } from '../lib/labels'
-import { deleteAnnouncement, markAnnouncementsRead } from '../lib/operations'
 import { run } from '../lib/run'
 import { cn, formatDate, matches } from '../lib/utils'
 import type { Announcement } from '../types/entities'
@@ -30,7 +29,7 @@ export function Announcements() {
   useEffect(() => { if (target) document.getElementById(target)?.scrollIntoView({ block: 'center' }) }, [target])
 
   const remove = async (a: Announcement) => {
-    if (await confirm({ title: `Изтриване на „${a.title}“?`, confirmLabel: 'Изтрий', destructive: true }) !== undefined) run((tx) => deleteAnnouncement(tx, a.id), 'Обявлението е изтрито')
+    if (await confirm({ title: `Изтриване на „${a.title}“?`, confirmLabel: 'Изтрий', destructive: true }) !== undefined) await run('deleteAnnouncement', [a.id], 'Обявлението е изтрито')
   }
 
   return (
@@ -71,7 +70,7 @@ export function Announcements() {
                   )}
                 </div>
                 <p className="whitespace-pre-line text-sm">{a.content}</p>
-                {unread && <Button variant="outline" size="sm" onClick={() => run((tx) => markAnnouncementsRead(tx, [a.id]))}><Check /> Прочетох</Button>}
+                {unread && <Button variant="outline" size="sm" onClick={() => run('markAnnouncementsRead', [[a.id]])}><Check /> Прочетох</Button>}
               </CardContent>
             </Card>
           )

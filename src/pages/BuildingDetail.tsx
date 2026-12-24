@@ -1,30 +1,25 @@
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { AlertTriangle, Banknote, DoorOpen, Pencil, Percent, Plus, Trash2 } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { AlertTriangle, Banknote, DoorOpen, Pencil, Percent, Plus } from 'lucide-react'
 import { ApartmentTable } from '../components/common/apartment-table'
-import { useConfirm } from '../components/common/confirm'
-import { DetailList, EmptyState, NotFoundCard, PageHeader, StatCard, StatusBadge, usePagination } from '../components/common/page'
+import { DetailList, EmptyState, PageHeader, StatCard, StatusBadge, usePagination } from '../components/common/page'
 import { Button } from '../components/ui/button'
 import { Card, CardContent } from '../components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { useData, useUser } from '../contexts/AuthContext'
 import { ACCOUNT_TYPE, MEETING_STATUS, MEETING_TYPE } from '../lib/labels'
-import { deleteBuilding } from '../lib/operations'
-import { run } from '../lib/run'
 import { ownerApartments, ownerName } from '../lib/selectors'
 import { byNumber, formatCurrency, formatDateTime, formatPercent, sum } from '../lib/utils'
 
 export function BuildingDetail() {
-  const { id } = useParams()
-  const navigate = useNavigate()
-  const confirm = useConfirm()
   const data = useData()
   const { canEdit } = useUser()
   const { ledger } = data
-  const building = data.buildings.find((b) => b.id === id)
+  const building = data.buildings[0]
+  const id = building?.id
   const apartments = data.apartments.filter((a) => a.buildingId === id).sort(byNumber)
   const page = usePagination(apartments)
-  if (!building) return <NotFoundCard back="/buildings" title="Сградата не е намерена" />
+  if (!building) return null
 
   const apartmentIds = new Set(apartments.map((a) => a.id))
   const ownerIds = new Set(data.ownerships.filter((o) => apartmentIds.has(o.apartmentId) && !o.endDate).map((o) => o.ownerId))
@@ -34,23 +29,12 @@ export function BuildingDetail() {
   const idealParts = sum(apartments, (a) => a.idealParts)
   const partsAreOff = apartments.length > 0 && Math.abs(idealParts - 100) > 0.05
 
-  const remove = async () => {
-    const answer = await confirm({ title: `Изтриване на „${building.name}“?`, description: 'Сградата ще бъде премахната заедно с входовете, обявленията, сигналите и документите ѝ.', confirmLabel: 'Изтрий', destructive: true })
-    if (answer !== undefined && run((tx) => deleteBuilding(tx, building.id), 'Сградата е изтрита').ok) navigate('/buildings')
-  }
-
   return (
     <div className="space-y-6">
       <PageHeader
         title={building.name}
         description={`${building.address}, ${building.postalCode} ${building.city}`}
-        back="/buildings"
-        actions={canEdit('buildings') && (
-          <>
-            <Button variant="outline" asChild><Link to={`/buildings/${id}/edit`}><Pencil /> Редакция</Link></Button>
-            <Button variant="outline" onClick={remove}><Trash2 /> Изтрий</Button>
-          </>
-        )}
+        actions={canEdit('buildings') && <Button variant="outline" asChild><Link to="/building/edit"><Pencil /> Редакция</Link></Button>}
       />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
         <StatCard label="Апартаменти" value={apartments.length} icon={DoorOpen} />
@@ -68,7 +52,7 @@ export function BuildingDetail() {
           <TabsTrigger value="info">Данни</TabsTrigger>
         </TabsList>
         <TabsContent value="apartments" className="space-y-3">
-          {canEdit('apartments') && <Button size="sm" asChild><Link to={`/apartments/new?building=${id}`}><Plus /> Нов апартамент</Link></Button>}
+          {canEdit('apartments') && <Button size="sm" asChild><Link to={`/apartments/new`}><Plus /> Нов апартамент</Link></Button>}
           <Card><ApartmentTable rows={page.rows} empty="В сградата още няма апартаменти." />{page.pager}</Card>
         </TabsContent>
         <TabsContent value="owners">

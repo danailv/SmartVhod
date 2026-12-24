@@ -6,7 +6,6 @@ import { Button } from '../components/ui/button'
 import { Card, CardContent } from '../components/ui/card'
 import { useData, useUser } from '../contexts/AuthContext'
 import { EXPENSE_CATEGORY, EXPENSE_STATUS } from '../lib/labels'
-import { cancelExpense, payExpense } from '../lib/operations'
 import { run } from '../lib/run'
 import { formatCurrency, formatDate } from '../lib/utils'
 
@@ -22,11 +21,11 @@ export function ExpenseDetail() {
 
   const pay = async () => {
     const answer = await confirm({ title: `Плащане на ${formatCurrency(expense.totalAmount)}?`, description: `Сумата ще бъде извадена от „${account?.name}“. Наличност: ${formatCurrency(data.ledger.balanceByAccount.get(expense.cashAccountId) ?? 0)}.`, confirmLabel: 'Плати' })
-    if (answer !== undefined) run((tx) => payExpense(tx, id), 'Разходът е платен')
+    if (answer !== undefined) await run('payExpense', [id], 'Разходът е платен')
   }
   const cancel = async () => {
     const reason = await confirm({ title: `Анулиране на ${expense.number}?`, description: expense.status === 'paid' ? `${formatCurrency(expense.totalAmount)} се връщат в „${account?.name}“.` : undefined, reasonLabel: 'Причина', confirmLabel: 'Анулирай', destructive: true })
-    if (reason !== undefined) run((tx) => cancelExpense(tx, id, reason), 'Разходът е анулиран')
+    if (reason !== undefined) await run('cancelExpense', [id, reason], 'Разходът е анулиран')
   }
 
   return (

@@ -25,7 +25,7 @@ export const NAVIGATION: { title: string; items: NavItem[] }[] = [
   {
     title: 'Имоти',
     items: [
-      { section: 'buildings', label: 'Сгради', path: '/buildings', icon: Building2 },
+      { section: 'buildings', label: 'Сградата', path: '/building', icon: Building2 },
       { section: 'apartments', label: 'Апартаменти', path: '/apartments', icon: DoorOpen },
       { section: 'owners', label: 'Собственици', path: '/owners', icon: KeyRound },
       { section: 'residents', label: 'Живущи', path: '/residents', icon: Users },
@@ -34,6 +34,7 @@ export const NAVIGATION: { title: string; items: NavItem[] }[] = [
   {
     title: 'Финанси',
     items: [
+      { section: 'finances', label: 'Финанси на сградата', path: '/finances', icon: BarChart3 },
       { section: 'fees', label: 'Такси и правила', path: '/fees', icon: FileText },
       { section: 'assessments', label: 'Начисления', path: '/assessments', icon: Receipt },
       { section: 'payments', label: 'Плащания', path: '/payments', icon: CreditCard },

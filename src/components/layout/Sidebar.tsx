@@ -1,13 +1,12 @@
-import { NavLink, Link, useNavigate } from 'react-router-dom'
+import { NavLink, Link } from 'react-router-dom'
 import { Building2, ChevronLeft, ChevronRight, LogOut, X } from 'lucide-react'
-import { useAuth, useUser } from '../../contexts/AuthContext'
-import { ROLE, optionsOf } from '../../lib/labels'
+import { useUser } from '../../contexts/AuthContext'
+import { ROLE } from '../../lib/labels'
 import { homePath } from '../../lib/permissions'
+import { signOut } from '../../lib/session'
 import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
-import { Select } from '../ui/select'
 import { NAVIGATION } from './navigation'
-import type { UserRole } from '../../types/entities'
 
 interface SidebarProps {
   collapsed: boolean
@@ -17,9 +16,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({ collapsed, onToggle, mobileOpen, onClose }: SidebarProps) {
-  const { logout, switchRole } = useAuth()
   const { user, role, canView } = useUser()
-  const navigate = useNavigate()
   const groups = NAVIGATION
     .map((group) => ({ ...group, items: group.items.filter((item) => canView(item.section)) }))
     .filter((group) => group.items.length > 0)
@@ -79,18 +76,8 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onClose }: SidebarPro
               <p className="truncate text-sm font-medium">{user.name}</p>
               <p className="truncate text-xs text-muted-foreground">{ROLE[role]}</p>
             </div>
-            <Select
-              aria-label="Демо: смяна на ролята"
-              options={optionsOf(ROLE).map((o) => ({ ...o, label: `Демо: ${o.label}` }))}
-              value={role}
-              onValueChange={(next) => {
-                switchRole(next as UserRole)
-                onClose()
-                navigate(homePath(next as UserRole))
-              }}
-            />
           </div>
-          <Button variant="outline" className={cn('w-full justify-start', collapsed && 'lg:justify-center lg:px-0')} onClick={logout} aria-label="Изход">
+          <Button variant="outline" className={cn('w-full justify-start', collapsed && 'lg:justify-center lg:px-0')} onClick={() => void signOut()} aria-label="Изход">
             <LogOut /> <span className={cn(hideText)}>Изход</span>
           </Button>
           <Button variant="ghost" className="hidden w-full text-muted-foreground lg:flex" onClick={onToggle} aria-expanded={!collapsed} aria-label={collapsed ? 'Разгъни менюто' : 'Сгъни менюто'}>

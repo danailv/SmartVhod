@@ -10,7 +10,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { useData, useUser } from '../contexts/AuthContext'
 import { ACQUISITION, APARTMENT_STATUS, APARTMENT_TYPE, RESIDENCY } from '../lib/labels'
-import { deleteApartment } from '../lib/operations'
 import { run } from '../lib/run'
 import { apartmentBalance, ownerName } from '../lib/selectors'
 import { formatCurrency, formatDate, formatPercent } from '../lib/utils'
@@ -31,7 +30,7 @@ export function ApartmentDetail() {
 
   const remove = async () => {
     const answer = await confirm({ title: `Изтриване на ап. ${apartment.number}?`, description: 'Апартамент с начисления или плащания не може да бъде изтрит.', confirmLabel: 'Изтрий', destructive: true })
-    if (answer !== undefined && run((tx) => deleteApartment(tx, id), 'Апартаментът е изтрит').ok) navigate('/apartments')
+    if (answer !== undefined && (await run('deleteApartment', [id], 'Апартаментът е изтрит')).ok) navigate('/apartments')
   }
 
   return (

@@ -10,7 +10,6 @@ import { Card } from '../components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
 import { useData } from '../contexts/AuthContext'
 import { RESIDENCY, optionsOf } from '../lib/labels'
-import { deleteResident } from '../lib/operations'
 import { run } from '../lib/run'
 import { formatDate, matches } from '../lib/utils'
 import type { Resident } from '../types/entities'
@@ -32,7 +31,7 @@ export function Residents() {
       title: `Изтриване на ${resident.firstName} ${resident.lastName}?`,
       description: 'Ако човекът се е изнесъл, по-добре въведете дата на напускане. Така историята се запазва.', confirmLabel: 'Изтрий', destructive: true,
     })
-    if (answer !== undefined) run((tx) => deleteResident(tx, resident.id), 'Живущият е изтрит')
+    if (answer !== undefined) await run('deleteResident', [resident.id], 'Живущият е изтрит')
   }
 
   return (

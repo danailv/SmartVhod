@@ -6,7 +6,6 @@ import { FormCheckbox, FormGrid, FormInput, FormPage, FormSelect, FormTextarea }
 import { NotFoundCard } from '../components/common/page'
 import { useData } from '../contexts/AuthContext'
 import { CALCULATION, FEE_CATEGORY, optionsOf } from '../lib/labels'
-import { saveFeeType } from '../lib/operations'
 import { run } from '../lib/run'
 import { optionalText, text } from '../lib/validation'
 
@@ -38,7 +37,7 @@ export function FeeForm() {
       title={fee ? 'Редакция на такса' : 'Нова такса'}
       description="Сумите се задават отделно за всяка сграда, в „Правила по сгради“."
       back="/fees"
-      onSubmit={(values) => { if (run((tx) => saveFeeType(tx, values, id), 'Таксата е записана').ok) navigate('/fees') }}
+      onSubmit={async (values) => { if ((await run('saveFeeType', [values, id], 'Таксата е записана')).ok) navigate('/fees') }}
     >
       <FormGrid>
         <FormInput name="name" label="Име" placeholder="напр. Почистване" />

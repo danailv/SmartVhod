@@ -2,12 +2,11 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { useBuildingOptions } from '../components/common/filters'
+import { BuildingField, useBuildingOptions } from '../components/common/filters'
 import { FormCheckbox, FormGrid, FormInput, FormPage, FormSelect, FormTextarea } from '../components/common/form'
 import { NotFoundCard } from '../components/common/page'
 import { useData } from '../contexts/AuthContext'
 import { ANNOUNCEMENT_TYPE, optionsOf } from '../lib/labels'
-import { saveAnnouncement } from '../lib/operations'
 import { run } from '../lib/run'
 import { toDateString } from '../lib/utils'
 import { choice, optionalDate, text } from '../lib/validation'
@@ -52,15 +51,15 @@ export function AnnouncementForm() {
       title={announcement ? 'Редакция на обявление' : 'Ново обявление'}
       back="/announcements"
       submitLabel={announcement ? 'Запази' : 'Публикувай'}
-      onSubmit={({ audience, expiresAt, ...values }) => {
+      onSubmit={async ({ audience, expiresAt, ...values }) => {
         const input = { ...values, targetRoles: AUDIENCE[audience]!.roles, expiresAt: expiresAt && new Date(`${expiresAt}T23:59:59`).toISOString() }
-        if (run((tx) => saveAnnouncement(tx, input, id), announcement ? 'Обявлението е записано' : 'Обявлението е публикувано').ok) navigate('/announcements')
+        if ((await run('saveAnnouncement', [input, id], announcement ? 'Обявлението е записано' : 'Обявлението е публикувано')).ok) navigate('/announcements')
       }}
     >
       <FormInput name="title" label="Заглавие" />
       <FormTextarea name="content" label="Текст" rows={6} />
       <FormGrid>
-        <FormSelect name="buildingId" label="Сграда" options={buildingOptions} />
+        <BuildingField options={buildingOptions} />
         <FormSelect name="audience" label="Кой го вижда" options={optionsOf(AUDIENCE)} />
         <FormSelect name="type" label="Вид" options={optionsOf(ANNOUNCEMENT_TYPE)} />
         <FormInput name="expiresAt" label="Показва се до (по избор)" type="date" />

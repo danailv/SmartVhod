@@ -7,7 +7,6 @@ import { DetailList, NotFoundCard, PageHeader } from '../components/common/page'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { useData, useUser } from '../contexts/AuthContext'
-import { deleteOwner } from '../lib/operations'
 import { run } from '../lib/run'
 import { ownerApartments, ownerName } from '../lib/selectors'
 import { formatDate } from '../lib/utils'
@@ -25,7 +24,7 @@ export function OwnerDetail() {
 
   const remove = async () => {
     const answer = await confirm({ title: `Изтриване на ${ownerName(owner)}?`, description: 'Собственик, който е свързан с имоти, не може да бъде изтрит.', confirmLabel: 'Изтрий', destructive: true })
-    if (answer !== undefined && run((tx) => deleteOwner(tx, id), 'Собственикът е изтрит').ok) navigate('/owners')
+    if (answer !== undefined && (await run('deleteOwner', [id], 'Собственикът е изтрит')).ok) navigate('/owners')
   }
 
   return (

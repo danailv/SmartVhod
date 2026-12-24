@@ -6,7 +6,6 @@ import { FormGrid, FormInput, FormPage, FormSelect } from '../components/common/
 import { NotFoundCard } from '../components/common/page'
 import { useData } from '../contexts/AuthContext'
 import { RESIDENCY, optionsOf } from '../lib/labels'
-import { saveResident } from '../lib/operations'
 import { run } from '../lib/run'
 import { byNumber, today } from '../lib/utils'
 import { optionalChoice, optionalDate, optionalEmail, optionalPhone, optionalText, phone, text } from '../lib/validation'
@@ -47,8 +46,8 @@ export function ResidentForm() {
       form={form}
       title={resident ? 'Редакция на живущ' : 'Нов живущ'}
       back="/residents"
-      onSubmit={(values) => {
-        if (run((tx) => saveResident(tx, values, id), 'Живущият е записан').ok) navigate('/residents')
+      onSubmit={async (values) => {
+        if ((await run('saveResident', [values, id], 'Живущият е записан')).ok) navigate('/residents')
       }}
     >
       <FormGrid>

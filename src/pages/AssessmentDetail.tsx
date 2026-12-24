@@ -8,7 +8,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { useData, useUser } from '../contexts/AuthContext'
 import { downloadCsv } from '../lib/export'
 import { CHARGE_STATE } from '../lib/labels'
-import { cancelAssessment } from '../lib/operations'
 import { run } from '../lib/run'
 import { apartmentOwnerNames, assessmentTotals, chargeState } from '../lib/selectors'
 import { byNumber, formatCurrency, formatDate, formatPeriod } from '../lib/utils'
@@ -32,7 +31,7 @@ export function AssessmentDetail() {
 
   const cancel = async () => {
     const reason = await confirm({ title: 'Анулиране на начислението?', description: 'Задълженията отпадат. Вече платеното остава като кредит на апартаментите и покрива други техни задължения.', reasonLabel: 'Причина', confirmLabel: 'Анулирай', destructive: true })
-    if (reason !== undefined) run((tx) => cancelAssessment(tx, id, reason), 'Начислението е анулирано')
+    if (reason !== undefined) await run('cancelAssessment', [id, reason], 'Начислението е анулирано')
   }
 
   return (

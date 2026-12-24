@@ -24,3 +24,5 @@ export const optionalMoney = z.coerce.number({ error: 'Въведете сума
 
 /** Cents to the text of a money field */
 export const euros = (cents: number | undefined) => (cents === undefined ? '' : String(cents / 100))
+
+export const newPassword = z.string().min(8, 'Паролата трябва да е поне 8 знака').max(72, 'Паролата е твърде дълга')
