@@ -1,102 +1,46 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Plus, Search, Calendar, MapPin, Users } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardHeader, CardTitle, CardFooter } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
-import { useData } from '@/contexts/DataContext'
-import { useAuth } from '@/contexts/AuthContext'
+import { Calendar, MapPin, Plus } from 'lucide-react'
+import { BuildingFilter, FilterSelect } from '../components/common/filters'
+import { EmptyState, PageHeader, StatusBadge, Toolbar } from '../components/common/page'
+import { Button } from '../components/ui/button'
+import { Card, CardContent } from '../components/ui/card'
+import { useData, useUser } from '../contexts/AuthContext'
+import { MEETING_STATUS, MEETING_TYPE, optionsOf } from '../lib/labels'
+import { formatDateTime } from '../lib/utils'
 
 export function Meetings() {
   const { meetings, buildings } = useData()
-  const { role } = useAuth()
-  const [searchTerm, setSearchTerm] = useState('')
-  const canEdit = ['system_admin', 'property_manager', 'board_member'].includes(role || '')
-
-  const filteredMeetings = meetings.filter(m =>
-    m.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    buildings.find(b => b.id === m.buildingId)?.name.toLowerCase().includes(searchTerm.toLowerCase())
-  )
-
-  const getBuildingName = (id: string) => buildings.find(b => b.id === id)?.name || id
-
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case 'draft': return <Badge variant="secondary">Чернова</Badge>
-      case 'published': return <Badge variant="default">Публикувано</Badge>
-      case 'completed': return <Badge variant="outline" className="bg-green-50 text-green-700 border-green-200">Приключено</Badge>
-      case 'cancelled': return <Badge variant="destructive">Отменено</Badge>
-      default: return <Badge variant="outline">{status}</Badge>
-    }
-  }
+  const { canEdit } = useUser()
+  const [building, setBuilding] = useState('')
+  const [status, setStatus] = useState('')
+  const rows = meetings.filter((m) => (!building || m.buildingId === building) && (!status || m.status === status)).sort((a, b) => b.scheduledAt.localeCompare(a.scheduledAt))
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Общи събрания</h1>
-          <p className="text-muted-foreground">Организиране и управление на общи събрания на собствениците.</p>
-        </div>
-        {canEdit && (
-          <Button asChild>
-            <Link to="/meetings/new">
-              <Plus className="mr-2 h-4 w-4" /> Ново събрание
-            </Link>
-          </Button>
-        )}
-      </div>
-
-      <div className="flex items-center space-x-2">
-        <div className="relative flex-1">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder="Търсене на събрание..."
-            className="pl-8"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-          />
-        </div>
-      </div>
-
-      <div className="grid gap-6 md:grid-cols-2">
-        {filteredMeetings.map(m => (
-          <Card key={m.id} className="flex flex-col">
-            <CardHeader>
-              <div className="flex justify-between items-start">
+      <PageHeader title="Общи събрания" actions={canEdit('meetings') && <Button asChild><Link to="/meetings/new"><Plus /> Ново събрание</Link></Button>} />
+      <Toolbar>
+        <BuildingFilter value={building} onChange={setBuilding} />
+        <FilterSelect label="Статус" all="Всички статуси" options={optionsOf(MEETING_STATUS)} value={status} onChange={setStatus} />
+      </Toolbar>
+      {rows.length === 0 && <Card><EmptyState icon={Calendar} title="Няма събрания, които отговарят на филтрите." /></Card>}
+      <div className="space-y-3">
+        {rows.map((m) => (
+          <Link key={m.id} to={`/meetings/${m.id}`} className="block rounded-lg focus-visible:outline-2 focus-visible:outline-ring">
+            <Card className="transition-colors hover:border-primary/50">
+              <CardContent className="flex flex-col gap-3 pt-4 sm:flex-row sm:items-center sm:justify-between sm:pt-6">
                 <div>
-                  <div className="text-xs font-medium text-muted-foreground mb-1 uppercase tracking-wider">
-                    {getBuildingName(m.buildingId)}
-                  </div>
-                  <CardTitle className="text-xl">{m.title}</CardTitle>
+                  <h2 className="font-semibold">{m.title}</h2>
+                  <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+                    <span className="flex items-center gap-1"><Calendar className="h-3.5 w-3.5" aria-hidden="true" />{formatDateTime(m.scheduledAt)}</span>
+                    <span className="flex items-center gap-1"><MapPin className="h-3.5 w-3.5" aria-hidden="true" />{m.location}</span>
+                    <span>{MEETING_TYPE[m.meetingType]}, {buildings.find((b) => b.id === m.buildingId)?.name}</span>
+                  </p>
                 </div>
-                {getStatusBadge(m.status)}
-              </div>
-            </CardHeader>
-            <CardContent className="flex-1 space-y-4">
-              <p className="text-sm text-muted-foreground line-clamp-2">{m.description}</p>
-
-              <div className="grid gap-2">
-                <div className="flex items-center text-sm">
-                  <Calendar className="mr-2 h-4 w-4 text-muted-foreground" />
-                  {new Date(m.scheduledAt).toLocaleString('bg-BG')}
-                </div>
-                <div className="flex items-center text-sm">
-                  <MapPin className="mr-2 h-4 w-4 text-muted-foreground" />
-                  {m.location}
-                </div>
-                <div className="flex items-center text-sm">
-                  <Users className="mr-2 h-4 w-4 text-muted-foreground" />
-                  {m.meetingType === 'ordinary' ? 'Редовно' : 'Вънредно'} събрание
-                </div>
-              </div>
-            </CardContent>
-            <CardFooter className="border-t pt-4">
-              <Button variant="outline" className="w-full" asChild>
-                <Link to={`/meetings/${m.id}`}>Преглед на детайли</Link>
-              </Button>
-            </CardFooter>
-          </Card>
+                <StatusBadge status={MEETING_STATUS[m.status]} />
+              </CardContent>
+            </Card>
+          </Link>
         ))}
       </div>
     </div>

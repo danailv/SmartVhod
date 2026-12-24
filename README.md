@@ -1,32 +1,60 @@
-# React + TypeScript + Vite
+# SmartVhod
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Уеб приложение за управление на етажна собственост: имоти, собственици, такси, плащания, каси, общи събрания, обявления и сигнали.
 
-Currently, two official plugins are available:
+Това е прототип **без сървър**. Всички данни се пазят в браузъра (localStorage), а първото отваряне зарежда примерни данни. Не въвеждайте истински лични данни.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Стартиране
 
-## React Compiler
+Нужен е Node.js 20.19 или по-нов.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm ci
+npm run dev      # http://localhost:5173/SmartVhod/
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+| Команда | Какво прави |
+| --- | --- |
+| `npm run build` | Проверка на типовете и сглобяване в `dist/` |
+| `npm test` | Тестове на финансовите и другите правила |
+| `npm run lint` | Проверка на кода |
+| `npm run preview` | Преглед на сглобената версия |
+
+Всеки push към `main` публикува приложението в GitHub Pages.
+
+## Демо профили
+
+Паролата на всички профили е `demo123`. На страницата за вход профилът се избира с едно натискане.
+
+| Роля | Имейл |
+| --- | --- |
+| Домоуправител | manager@smartvhod.bg |
+| Собственик | owner@smartvhod.bg |
+| Касиер | cashier@smartvhod.bg |
+| Член на управителния съвет | board@smartvhod.bg |
+| Живущ / наемател | resident@smartvhod.bg |
+| Контрольор | auditor@smartvhod.bg |
+| Администратор | admin@smartvhod.bg |
+
+Администраторът може да изтегли архив, да го възстанови или да върне демо данните от „Настройки“.
+
+## Как е устроен кодът
+
+| Място | Съдържание |
+| --- | --- |
+| `src/lib/operations.ts` | Всички промени на данните и правилата към тях |
+| `src/lib/selectors.ts` | Изчисления: салда, наличности, кворум, резултати от гласуване |
+| `src/lib/data-service.ts` | Съхранение. Всяка операция се записва изцяло или никак |
+| `src/lib/permissions.ts` | Кой какво вижда и променя |
+| `src/lib/scope.ts` | Кои записи вижда всеки потребител |
+| `src/pages/` | Страниците |
+| `src/components/common/` | Общи части: форми, таблици, диалози |
+
+Няколко правила, които да се спазват при промени:
+
+- Сумите са цели евроцентове. Във формите се въвеждат евро.
+- Салдата не се записват, а се изчисляват от плащанията, начисленията и движенията.
+- Плащания и разходи не се трият. Сторнират се или се анулират с причина.
+- При промяна на формата на данните увеличете `CURRENT_VERSION` в `data-service.ts`. Записаните в браузъра данни тогава се заменят с нови демо данни.
+
+Изискванията са в `docs/SMART-VHOD-SRS.pdf`.

@@ -1,161 +1,91 @@
-import { useForm } from 'react-hook-form'
-import { zodResolver } from '@hookform/resolvers/zod'
-import * as z from 'zod'
 import { useNavigate } from 'react-router-dom'
-import { Button } from '@/components/ui/button'
-import { Select } from '@/components/ui/select'
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { useData } from '@/contexts/DataContext'
-import { useToast } from '@/components/ui/use-toast'
+import { useForm, useWatch } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
+import { useBuildingOptions } from '../components/common/filters'
+import { FormGrid, FormInput, FormPage, FormSelect } from '../components/common/form'
+import { useData } from '../contexts/AuthContext'
+import { DISTRIBUTION, optionsOf } from '../lib/labels'
+import { calculateAssessment, generateAssessment, type AssessmentInput } from '../lib/operations'
+import { run } from '../lib/run'
+import { byNumber, currentPeriod, endOfPeriod, formatCurrency, sum } from '../lib/utils'
+import { choice, date, money, period } from '../lib/validation'
 
-const formSchema = z.object({
-  buildingId: z.string().min(1, 'Изберете сграда'),
-  feeTypeId: z.string().min(1, 'Изберете тип такса'),
-  period: z.string().min(7, 'Въведете период (ГГГГ-ММ)'),
+const shared = { buildingId: choice('Изберете сграда'), feeTypeId: choice('Изберете такса'), period, dueDate: date }
+const schema = z.discriminatedUnion('mode', [
+  z.object({ ...shared, mode: z.literal('rule'), total: z.unknown(), by: z.unknown() }),
+  z.object({ ...shared, mode: z.literal('split'), total: money, by: z.enum(['ideal_parts', 'equal', 'area', 'per_person']) }),
+])
+
+const toInput = (v: z.output<typeof schema>): AssessmentInput => ({
+  buildingId: v.buildingId, feeTypeId: v.feeTypeId, period: v.period, dueDate: v.dueDate,
+  split: v.mode === 'split' ? { total: v.total, by: v.by } : undefined,
 })
 
 export function AssessmentForm() {
   const navigate = useNavigate()
-  const { buildings, feeTypes, createAssessment, createAssessmentItem, apartments, feeRules, updateAssessment } = useData()
-  const { toast } = useToast()
-
-  const form = useForm<z.infer<typeof formSchema>>({
-    resolver: zodResolver(formSchema),
+  const data = useData()
+  const buildingOptions = useBuildingOptions()
+  const form = useForm<z.input<typeof schema>, unknown, z.output<typeof schema>>({
+    resolver: zodResolver(schema),
     defaultValues: {
-      buildingId: '',
-      feeTypeId: '',
-      period: new Date().toISOString().slice(0, 7),
+      buildingId: buildingOptions.length === 1 ? buildingOptions[0]!.value : '', feeTypeId: '', period: currentPeriod(), dueDate: endOfPeriod(currentPeriod()),
+      mode: 'rule', total: '', by: 'ideal_parts',
     },
   })
+  const values = useWatch({ control: form.control })
+  const parsed = schema.safeParse(values)
 
-  const onSubmit = async (values: z.infer<typeof formSchema>) => {
-    const buildingId = values.buildingId
-    const feeTypeId = values.feeTypeId
-    const periodValue = values.period
-    const bldApartments = apartments.filter(a => a.buildingId === buildingId)
-    const rule = feeRules.find(r => r.buildingId === buildingId && r.feeTypeId === feeTypeId)
-
-    if (!rule) {
-      toast({ title: 'Грешка', description: 'Няма активно правило за тази такса в сградата', variant: 'destructive' })
-      return
+  let preview: ReturnType<typeof calculateAssessment> | undefined
+  let problem: string | undefined
+  if (parsed.success) {
+    try {
+      preview = calculateAssessment(data, toInput(parsed.data))
+    } catch (error) {
+      problem = error instanceof Error ? error.message : undefined
     }
-
-    const periodParts = periodValue.split('-')
-    const year = parseInt(periodParts[0] || '0', 10)
-    const month = parseInt(periodParts[1] || '0', 10)
-    const periodEnd = new Date(year, month, 0).toISOString().split('T')[0] || ''
-
-    const assessment = await createAssessment({
-      buildingId: buildingId,
-      feeTypeId: feeTypeId,
-      feeRuleId: rule.id,
-      period: periodValue,
-      periodStart: `${periodValue}-01`,
-      periodEnd,
-      status: 'published',
-      totalAmount: 0,
-      amount: 0,
-      balance: 0,
-      paidAmount: 0,
-      items: [],
-      generatedAt: new Date().toISOString(),
-    })
-
-    let totalAmount = 0
-    for (const apt of bldApartments) {
-      const amount = rule.calculationMethod === 'fixed'
-        ? (rule.fixedAmount || 0)
-        : Math.round((rule.amountPerIdealPart || 0) * (apt.idealParts || 0) / 1000000)
-
-      await createAssessmentItem({
-        assessmentId: assessment.id,
-        apartmentId: apt.id,
-        ownerId: (apt.ownerIds && apt.ownerIds[0]) || 'unknown',
-        amount,
-        paidAmount: 0,
-        balance: amount,
-        calculationDetails: {
-          method: rule.calculationMethod as any,
-          baseValue: rule.fixedAmount || rule.amountPerIdealPart || 0,
-          rate: 1,
-          idealParts: apt.idealParts || 0,
-        },
-      })
-      totalAmount += amount
-    }
-
-    await updateAssessment(assessment.id, {
-      totalAmount,
-      amount: totalAmount,
-      balance: totalAmount
-    })
-
-    toast({ title: 'Начисленията са генерирани' })
-    navigate('/assessments')
   }
 
   return (
-    <Card className="max-w-2xl mx-auto">
-      <CardHeader>
-        <CardTitle>Генериране на начисления</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <FormField
-              control={form.control}
-              name="buildingId"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Сграда</FormLabel>
-                  <Select
-                    options={buildings.map(b => ({ value: b.id, label: b.name }))}
-                    placeholder="Изберете сграда"
-                    onValueChange={field.onChange}
-                    value={field.value}
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="feeTypeId"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Тип такса</FormLabel>
-                  <Select
-                    options={feeTypes.map(ft => ({ value: ft.id, label: ft.name }))}
-                    placeholder="Изберете такса"
-                    onValueChange={field.onChange}
-                    value={field.value}
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="period"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Период</FormLabel>
-                  <FormControl>
-                    <Input {...field} placeholder="ГГГГ-ММ" />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <div className="flex justify-end gap-2 pt-4">
-              <Button variant="outline" type="button" onClick={() => navigate('/assessments')}>Отмяна</Button>
-              <Button type="submit">Генерирай</Button>
-            </div>
-          </form>
-        </Form>
-      </CardContent>
-    </Card>
+    <FormPage
+      form={form}
+      title="Ново начисление"
+      back="/assessments"
+      submitLabel="Начисли"
+      onSubmit={(output) => {
+        const result = run((tx) => generateAssessment(tx, toInput(output)), 'Таксата е начислена')
+        if (result.ok) navigate(`/assessments/${result.value.id}`)
+      }}
+    >
+      <FormGrid>
+        <FormSelect name="buildingId" label="Сграда" options={buildingOptions} />
+        <FormSelect name="feeTypeId" label="Такса" options={data.feeTypes.filter((f) => f.isActive).map((f) => ({ value: f.id, label: f.name }))} />
+        <FormInput name="period" label="За месец" type="month" />
+        <FormInput name="dueDate" label="Платима до" type="date" />
+        <FormSelect name="mode" label="Как се изчислява" options={[{ value: 'rule', label: 'По правилото на сградата' }, { value: 'split', label: 'Разпределяне на обща сума' }]} />
+      </FormGrid>
+      {values.mode === 'split' && (
+        <FormGrid>
+          <FormInput name="total" label="Обща сума (€)" type="number" step="0.01" min={0} />
+          <FormSelect name="by" label="Разпределяне" options={optionsOf(DISTRIBUTION)} />
+        </FormGrid>
+      )}
+      <section aria-live="polite" className="rounded-md border">
+        <h2 className="border-b px-4 py-3 text-sm font-medium">Преглед на сумите</h2>
+        {preview ? (
+          <>
+            <p className="px-4 pt-3 text-sm text-muted-foreground">{preview.formula}</p>
+            <ul className="max-h-72 overflow-y-auto px-4 py-2 text-sm">
+              {[...preview.items].sort((a, b) => byNumber(a.apartment, b.apartment)).map(({ apartment, amount }) => (
+                <li key={apartment.id} className="flex justify-between py-1"><span>Ап. {apartment.number}</span><span className="tabular-nums">{formatCurrency(amount)}</span></li>
+              ))}
+            </ul>
+            <p className="flex justify-between border-t px-4 py-3 text-sm font-semibold"><span>Общо за {preview.items.length} апартамента</span><span className="tabular-nums">{formatCurrency(sum(preview.items, (i) => i.amount))}</span></p>
+          </>
+        ) : (
+          <p className={problem ? 'px-4 py-6 text-sm text-destructive' : 'px-4 py-6 text-sm text-muted-foreground'}>{problem ?? 'Попълнете полетата, за да видите сумата на всеки апартамент.'}</p>
+        )}
+      </section>
+    </FormPage>
   )
 }

@@ -14,7 +14,7 @@ const SelectTrigger = React.forwardRef<
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
-      'flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1',
+      'flex h-10 w-full items-center justify-between rounded-md border border-input bg-card text-left px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1',
       error && 'border-destructive focus:ring-destructive',
       className
     )}
@@ -64,7 +64,7 @@ const SelectContent = React.forwardRef<
     <SelectPrimitive.Content
       ref={ref}
       className={cn(
-        'relative z-50 max-h-96 min-w-[8rem] overflow-hidden rounded-md border border-input bg-popover text-popover-foreground shadow-md',
+        'relative z-50 max-h-[min(24rem,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-md border border-input bg-popover text-popover-foreground shadow-md',
         position === 'popper' &&
           'data-[side=bottom]:translate-y-1 data-[side=left]:translate-x-1 data-[side=right]:-translate-x-1 data-[side=top]:-translate-y-1',
         className
@@ -134,6 +134,9 @@ const SelectSeparator = React.forwardRef<
 ))
 SelectSeparator.displayName = SelectPrimitive.Separator.displayName
 
+/** Radix does not allow an empty item value, so "no choice" options use a stand-in. */
+const EMPTY = '__empty__'
+
 export interface SelectOption {
   value: string
   label: string
@@ -147,14 +150,15 @@ export interface SelectProps extends React.ComponentPropsWithoutRef<typeof Selec
   label?: string
   hint?: string
   id?: string
-  multiple?: boolean
+  'aria-label'?: string
   className?: string
   value?: string
   onValueChange?: (value: string) => void
 }
 
-function SelectComponent({ options, placeholder, error, label, hint, id, multiple, className, value, onValueChange, ...props }: SelectProps) {
-  const selectId = id || React.useId()
+function SelectComponent({ options, placeholder, error, label, hint, id, 'aria-label': ariaLabel, className, value, onValueChange, ...props }: SelectProps) {
+  const generatedId = React.useId()
+  const selectId = id ?? generatedId
   const errorId = error ? `${selectId}-error` : undefined
   const hintId = hint ? `${selectId}-hint` : undefined
 
@@ -165,13 +169,17 @@ function SelectComponent({ options, placeholder, error, label, hint, id, multipl
           {label}
         </label>
       )}
-      <Select value={value} onValueChange={onValueChange} {...props}>
-        <SelectTrigger id={selectId} error={!!error} aria-describedby={cn(errorId, hintId)}>
+      <Select
+        value={value === '' && options.some((option) => option.value === '') ? EMPTY : value}
+        onValueChange={(next) => onValueChange?.(next === EMPTY ? '' : next)}
+        {...props}
+      >
+        <SelectTrigger id={selectId} error={!!error} aria-label={ariaLabel} aria-describedby={errorId ?? hintId}>
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent>
           {options.map((option) => (
-            <SelectItem key={option.value} value={option.value} disabled={option.disabled}>
+            <SelectItem key={option.value} value={option.value || EMPTY} disabled={option.disabled}>
               {option.label}
             </SelectItem>
           ))}

@@ -1,54 +1,38 @@
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
-import { useAuth } from '@/contexts/AuthContext'
-import { useData } from '@/contexts/DataContext'
-import { CheckCircle2, Clock } from 'lucide-react'
+import { AlertTriangle, PiggyBank, Wallet } from 'lucide-react'
+import { ChargesTable } from '../components/common/finance-tables'
+import { PageHeader, StatCard } from '../components/common/page'
+import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs'
+import { useData } from '../contexts/AuthContext'
+import { formatCurrency, sum } from '../lib/utils'
 
 export function MyFees() {
-  const { user } = useAuth()
-  const { assessmentItems, residents, apartments } = useData()
-
-  const resident = residents.find(r => r.email === user?.email)
-  const apartment = resident ? apartments.find(a => a.id === resident.apartmentId) : apartments[0]
-  const myItems = apartment ? assessmentItems.filter(ai => ai.apartmentId === apartment.id) : []
+  const { apartments, cashAccounts, buildings, ledger } = useData()
+  const ids = apartments.map((a) => a.id)
+  const total = (map: Map<string, number>) => sum(ids, (id) => map.get(id) ?? 0)
+  const overdue = total(ledger.overdueByApartment)
+  const banks = cashAccounts.filter((a) => a.type === 'bank' && a.isActive && a.iban)
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Моите задължения и такси</h1>
-        <p className="text-muted-foreground">Преглед на начислените месечни такси и състояние на плащанията.</p>
+      <PageHeader title="Моите задължения" />
+      <div className="grid gap-3 sm:grid-cols-3 lg:gap-4">
+        <StatCard label="За плащане" value={formatCurrency(total(ledger.debtByApartment))} icon={Wallet} />
+        <StatCard label="От тях просрочени" value={formatCurrency(overdue)} icon={AlertTriangle} tone={overdue ? 'bad' : undefined} />
+        <StatCard label="Авансово платени" value={formatCurrency(total(ledger.creditByApartment))} icon={PiggyBank} />
       </div>
-
-      <div className="grid gap-4">
-        {myItems.length > 0 ? (
-          myItems.map(item => (
-            <Card key={item.id}>
-              <CardHeader className="py-4">
-                <div className="flex justify-between items-center">
-                  <div className="flex items-center gap-3">
-                    <div className="p-2 bg-primary/10 rounded-full text-primary">
-                      {item.balance === 0 ? <CheckCircle2 className="h-5 w-5 text-green-600" /> : <Clock className="h-5 w-5" />}
-                    </div>
-                    <div>
-                      <CardTitle className="text-base">Апартамент {apartment?.number} — Сума: {(item.amount / 100).toFixed(2)} лв.</CardTitle>
-                      <div className="text-xs text-muted-foreground mt-1">
-                        Платено: {(item.paidAmount / 100).toFixed(2)} лв. | Остатък: {(item.balance / 100).toFixed(2)} лв.
-                      </div>
-                    </div>
-                  </div>
-                  <Badge variant={item.balance === 0 ? 'outline' : 'destructive'} className={item.balance === 0 ? 'bg-green-50 text-green-700 border-green-200' : ''}>
-                    {item.balance === 0 ? 'Платено' : 'Неплатено'}
-                  </Badge>
-                </div>
-              </CardHeader>
-            </Card>
-          ))
-        ) : (
-          <div className="text-center py-12 text-muted-foreground">
-            Няма намерени задължения.
-          </div>
-        )}
-      </div>
+      <Tabs defaultValue="open">
+        <TabsList><TabsTrigger value="open">Неплатени</TabsTrigger><TabsTrigger value="all">Всички</TabsTrigger></TabsList>
+        <TabsContent value="open"><Card><ChargesTable apartmentIds={ids} onlyOpen /></Card></TabsContent>
+        <TabsContent value="all"><Card><ChargesTable apartmentIds={ids} /></Card></TabsContent>
+      </Tabs>
+      <Card>
+        <CardHeader><CardTitle>Как да платите</CardTitle></CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <p>В брой при касиера или с банков превод. Като основание напишете номера на апартамента: {apartments.map((a) => a.number).join(', ')}.</p>
+          {banks.map((a) => <p key={a.id}><span className="font-medium">{buildings.find((b) => b.id === a.buildingId)?.name}</span>{a.bankName && `, ${a.bankName}`}<span className="block break-all font-mono">{a.iban}</span></p>)}
+        </CardContent>
+      </Card>
     </div>
   )
 }

@@ -1,63 +1,65 @@
-import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { CheckSquare, XSquare, HelpCircle, AlertCircle } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
-import { useData } from '@/contexts/DataContext'
-import { useAuth } from '@/contexts/AuthContext'
+import { Vote as VoteIcon } from 'lucide-react'
+import { EmptyState, PageHeader, StatusBadge } from '../components/common/page'
+import { VoteButtons } from '../components/common/voting'
+import { Badge } from '../components/ui/badge'
+import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
+import { useData } from '../contexts/AuthContext'
+import { MAJORITY, MEETING_STATUS, VOTE } from '../lib/labels'
+import { isVotingOpen } from '../lib/operations'
+import { byNumber, formatDateTime, formatPercent } from '../lib/utils'
 
 export function Voting() {
-  const { meetings } = useData()
-  const { role } = useAuth()
-
-  // Find open meetings with voting enabled
-  const openMeetings = meetings.filter(m => m.status === 'published')
+  const { meetings, apartments, votes } = useData()
+  const sorted = [...meetings].sort((a, b) => b.scheduledAt.localeCompare(a.scheduledAt))
+  const open = sorted.filter((m) => isVotingOpen(m) && m.agendaItems.some((a) => a.type === 'vote'))
+  const past = sorted.filter((m) => m.status === 'completed' && m.decisions.length > 0)
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Електронно гласуване</h1>
-        <p className="text-muted-foreground">Гласувайте онлайн за решения, взети на общите събрания.</p>
-      </div>
-
-      <div className="grid gap-6">
-        {openMeetings.length > 0 ? (
-          openMeetings.map(m => (
-            <Card key={m.id}>
-              <CardHeader>
-                <div className="flex justify-between items-start">
-                  <CardTitle>{m.title}</CardTitle>
-                  <Badge>Отворено</Badge>
+      <PageHeader title="Гласувания" description="Гласът тежи според идеалните части на имота. Можете да го промените, докато събранието не приключи." />
+      {open.length === 0 && <Card><EmptyState icon={VoteIcon} title="В момента няма отворени гласувания." /></Card>}
+      {open.map((meeting) => (
+        <Card key={meeting.id}>
+          <CardHeader>
+            <div className="flex flex-wrap items-center gap-2"><CardTitle><Link to={`/meetings/${meeting.id}`} className="hover:underline">{meeting.title}</Link></CardTitle><StatusBadge status={MEETING_STATUS[meeting.status]} /></div>
+            <p className="text-sm text-muted-foreground">{formatDateTime(meeting.scheduledAt)}, {meeting.location}</p>
+          </CardHeader>
+          <CardContent className="divide-y">
+            {meeting.agendaItems.filter((a) => a.type === 'vote').map((item) => (
+              <div key={item.id} className="space-y-3 py-4 first:pt-0 last:pb-0">
+                <div>
+                  <h2 className="font-medium">{item.title}</h2>
+                  {item.description && <p className="mt-1 text-sm">{item.description}</p>}
+                  <p className="mt-1 text-xs text-muted-foreground">Приема се с: {MAJORITY[item.majority].toLowerCase()}</p>
                 </div>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <p className="text-muted-foreground">{m.description}</p>
-                <div className="space-y-2">
-                  <p className="font-medium">Дневен ред:</p>
-                  <ul className="list-disc pl-5 space-y-1">
-                    {m.agendaItems.map((item, idx) => (
-                      <li key={idx} className="flex items-center justify-between">
-                        <span>{item.title}</span>
-                        <div className="flex gap-2">
-                          <Button size="sm" variant="outline"><CheckSquare className="h-4 w-4 mr-1" /> ЗА</Button>
-                          <Button size="sm" variant="outline"><XSquare className="h-4 w-4 mr-1" /> ПРОТИВ</Button>
-                          <Button size="sm" variant="outline"><HelpCircle className="h-4 w-4 mr-1" /> ВЪЗДЪРЖАЛ СЕ</Button>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </CardContent>
-            </Card>
-          ))
-        ) : (
-          <div className="text-center py-12 text-muted-foreground flex flex-col items-center gap-2">
-            <AlertCircle className="h-10 w-10 text-muted" />
-            <p>Няма активни гласувания в момента.</p>
-          </div>
-        )}
-      </div>
+                {apartments.filter((a) => a.buildingId === meeting.buildingId).sort(byNumber).map((a) => (
+                  <div key={a.id} className="flex flex-col justify-between gap-2 text-sm sm:flex-row sm:items-center">
+                    <span>Ап. {a.number} <span className="text-muted-foreground">({formatPercent(a.idealParts)} идеални части)</span></span>
+                    <VoteButtons meetingId={meeting.id} itemId={item.id} apartmentId={a.id} apartmentNumber={a.number} />
+                  </div>
+                ))}
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      ))}
+      {past.length > 0 && (
+        <Card>
+          <CardHeader><CardTitle>Приключили гласувания</CardTitle></CardHeader>
+          <CardContent><ul className="divide-y text-sm">
+            {past.flatMap((meeting) => meeting.decisions.map((d) => {
+              const own = votes.filter((v) => v.agendaItemId === d.agendaItemId).map((v) => `ап. ${apartments.find((a) => a.id === v.apartmentId)?.number}: ${VOTE[v.choice].toLowerCase()}`)
+              return (
+                <li key={d.id} className="flex items-center justify-between gap-3 py-2.5">
+                  <span><span className="font-medium">{d.title}</span><span className="block text-xs text-muted-foreground">{meeting.title}. {own.length ? `Вашият глас: ${own.join(', ')}` : 'Не сте гласували.'}</span></span>
+                  <Badge variant={d.passed ? 'success' : 'secondary'}>{d.passed ? 'Прието' : 'Не е прието'}</Badge>
+                </li>
+              )
+            }))}
+          </ul></CardContent>
+        </Card>
+      )}
     </div>
   )
 }

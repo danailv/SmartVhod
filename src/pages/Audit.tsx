@@ -1,86 +1,70 @@
 import { useState } from 'react'
-import { Search, ShieldAlert, Clock, User, Building2 } from 'lucide-react'
-import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardHeader, CardTitle, CardFooter } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
-import { useData } from '@/contexts/DataContext'
+import { Download } from 'lucide-react'
+import { FilterSelect } from '../components/common/filters'
+import { EmptyState, PageHeader, SearchInput, StatusBadge, Toolbar, usePagination } from '../components/common/page'
+import { Button } from '../components/ui/button'
+import { Card } from '../components/ui/card'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
+import { useData } from '../contexts/AuthContext'
+import { downloadCsv } from '../lib/export'
+import { AUDIT_ACTION, AUDIT_ENTITY, ROLE, optionsOf } from '../lib/labels'
+import { formatDateTime, matches, today } from '../lib/utils'
+import type { AuditLog } from '../types/entities'
+
+const show = (value: unknown) => (value === null || value === undefined || value === '' ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value))
+const changesOf = (log: AuditLog) => Object.keys({ ...log.oldValues, ...log.newValues }).map((key) => ({ key, before: log.oldValues?.[key], after: log.newValues?.[key], hasBefore: !!log.oldValues && key in log.oldValues }))
 
 export function Audit() {
-  const { auditLogs, buildings } = useData()
-  const [searchTerm, setSearchTerm] = useState('')
-
-  const filteredLogs = auditLogs.filter(l =>
-    l.userName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    l.action.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    l.entityName?.toLowerCase().includes(searchTerm.toLowerCase())
-  )
-
-  const getBuildingName = (id?: string) => buildings.find(b => b.id === id)?.name || 'Обща система'
-
-  const getActionBadge = (action: string) => {
-    switch (action) {
-      case 'create': return <Badge variant="default" className="bg-green-600">Създаване</Badge>
-      case 'update': return <Badge variant="secondary">Редакция</Badge>
-      case 'delete': return <Badge variant="destructive">Изтриване</Badge>
-      case 'payment': return <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200">Плащане</Badge>
-      default: return <Badge variant="outline">{action}</Badge>
-    }
-  }
+  const { auditLogs } = useData()
+  const [query, setQuery] = useState('')
+  const [action, setAction] = useState('')
+  const [entity, setEntity] = useState('')
+  const rows = auditLogs
+    .filter((l) => matches(query, l.userName, l.entityName) && (!action || l.action === action) && (!entity || l.entityType === entity))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const page = usePagination(rows)
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Одит логове</h1>
-          <p className="text-muted-foreground">Пълен одит на действията в системата за сигурност и контрол.</p>
-        </div>
-      </div>
-
-      <div className="flex items-center space-x-2">
-        <div className="relative flex-1">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder="Търсене в одит логовете..."
-            className="pl-8"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-          />
-        </div>
-      </div>
-
-      <div className="grid gap-4">
-        {filteredLogs.length > 0 ? (
-          filteredLogs.map(l => (
-            <Card key={l.id}>
-              <CardHeader className="py-4">
-                <div className="flex justify-between items-center">
-                  <div className="flex items-center gap-3">
-                    <div className="p-2 bg-muted rounded-full">
-                      <ShieldAlert className="h-4 w-4 text-primary" />
-                    </div>
-                    <div>
-                      <CardTitle className="text-base">{l.entityName}</CardTitle>
-                      <div className="flex items-center gap-4 text-xs text-muted-foreground mt-1">
-                        <span className="flex items-center gap-1"><User className="h-3 w-3" /> {l.userName} ({l.userRole})</span>
-                        <span className="flex items-center gap-1"><Building2 className="h-3 w-3" /> {getBuildingName(l.buildingId)}</span>
-                      </div>
-                    </div>
-                  </div>
-                  {getActionBadge(l.action)}
-                </div>
-              </CardHeader>
-              <CardFooter className="py-2 bg-muted/30 border-t flex justify-between text-xs text-muted-foreground">
-                <span>Обект: {l.entityType} ({l.entityId})</span>
-                <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> {new Date(l.createdAt).toLocaleString('bg-BG')}</span>
-              </CardFooter>
-            </Card>
-          ))
-        ) : (
-          <div className="text-center py-12 text-muted-foreground">
-            Няма намерени одит записи.
-          </div>
+      <PageHeader title="Одитен журнал" description="Кой какво е променил и кога. Записите не могат да се редактират." actions={
+        <Button variant="outline" disabled={!rows.length} onClick={() => downloadCsv(`zhurnal-${today()}`, ['Дата', 'Потребител', 'Роля', 'Действие', 'Вид', 'Запис'], rows.map((l) => [formatDateTime(l.createdAt), l.userName, ROLE[l.userRole], AUDIT_ACTION[l.action].label, AUDIT_ENTITY[l.entityType], l.entityName]))}><Download /> Експорт</Button>
+      } />
+      <Toolbar>
+        <SearchInput value={query} onChange={setQuery} placeholder="Потребител или запис" />
+        <FilterSelect label="Действие" all="Всички действия" options={optionsOf(AUDIT_ACTION)} value={action} onChange={setAction} />
+        <FilterSelect label="Вид запис" all="Всички записи" options={optionsOf(AUDIT_ENTITY)} value={entity} onChange={setEntity} />
+      </Toolbar>
+      <Card>
+        {rows.length === 0 ? <EmptyState title="Няма записи, които отговарят на филтрите." /> : (
+          <Table>
+            <TableHeader><TableRow><TableHead>Дата</TableHead><TableHead>Потребител</TableHead><TableHead>Действие</TableHead><TableHead>Запис</TableHead></TableRow></TableHeader>
+            <TableBody>
+              {page.rows.map((log) => {
+                const changes = changesOf(log)
+                return (
+                  <TableRow key={log.id} className="align-top">
+                    <TableCell className="whitespace-nowrap">{formatDateTime(log.createdAt)}</TableCell>
+                    <TableCell>{log.userName}<span className="block text-xs text-muted-foreground">{ROLE[log.userRole]}</span></TableCell>
+                    <TableCell><StatusBadge status={AUDIT_ACTION[log.action]} /></TableCell>
+                    <TableCell>
+                      <span className="text-muted-foreground">{AUDIT_ENTITY[log.entityType]}:</span> {log.entityName}
+                      {changes.length > 0 && (
+                        <details className="mt-1 text-xs">
+                          <summary className="cursor-pointer text-primary">Подробности</summary>
+                          <ul className="mt-1 space-y-0.5">
+                            {changes.map((c) => <li key={c.key} className="break-all"><span className="font-mono text-muted-foreground">{c.key}</span>: {c.hasBefore && `${show(c.before)} → `}{show(c.after)}</li>)}
+                          </ul>
+                        </details>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
         )}
-      </div>
+        {page.pager}
+      </Card>
     </div>
   )
 }

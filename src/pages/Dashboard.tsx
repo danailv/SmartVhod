@@ -1,357 +1,137 @@
-import React from 'react'
 import { Link } from 'react-router-dom'
-import { Building2, Users, DollarSign, Receipt, TrendingUp, AlertTriangle, Calendar, Clock, ArrowUpRight, ArrowDownRight, Minus } from 'lucide-react'
-import { Card, CardHeader, CardTitle, CardContent, CardFooter } from '../components/ui/card'
+import { AlertTriangle, Banknote, Calendar, CreditCard, MessageSquareWarning, Percent, PiggyBank, Plus, TrendingDown, TrendingUp, Wallet } from 'lucide-react'
+import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { EmptyState, PageHeader, StatCard, StatusBadge } from '../components/common/page'
 import { Button } from '../components/ui/button'
-import { Badge } from '../components/ui/badge'
-import { formatCurrency, formatDate, cn } from '../lib/utils'
-import { useData } from '../contexts/DataContext'
+import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
+import { useData, useUser } from '../contexts/AuthContext'
+import { EXPENSE_STATUS, MEETING_STATUS } from '../lib/labels'
+import { cashFlow, itemDue } from '../lib/selectors'
+import { currentPeriod, endOfPeriod, formatCurrency, formatDate, formatDateTime, formatMonth, formatPercent, formatPeriod, lastPeriods, sum } from '../lib/utils'
 
 export function Dashboard() {
-  const { buildings, assessments, payments, expenses, complaints, meetings, apartments, feeTypes, getFinancialSummary } = useData()
-  const summary = getFinancialSummary()
+  const data = useData()
+  const { user, canEdit, canView } = useUser()
+  const { ledger } = data
 
-  // Stats cards data
-  const stats = [
-    {
-      label: 'Сгради',
-      value: buildings.length,
-      icon: Building2,
-      color: 'text-blue-600 bg-blue-100 dark:bg-blue-900/30 dark:text-blue-400',
-      href: '/buildings',
-    },
-    {
-      label: 'Собственици',
-      value: buildings.reduce((acc, b) => acc + (b.totalApartments || 0), 0),
-      icon: Users,
-      color: 'text-green-600 bg-green-100 dark:bg-green-900/30 dark:text-green-400',
-      href: '/owners',
-    },
-    {
-      label: 'Общо начислено',
-      value: formatCurrency(summary.totalAssessed),
-      icon: DollarSign,
-      color: 'text-purple-600 bg-purple-100 dark:bg-purple-900/30 dark:text-purple-400',
-      href: '/assessments',
-    },
-    {
-      label: 'Събрано',
-      value: formatCurrency(summary.totalCollected),
-      icon: Receipt,
-      color: 'text-emerald-600 bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-400',
-      href: '/payments',
-    },
-    {
-      label: 'Разходи',
-      value: formatCurrency(summary.totalExpenses),
-      icon: TrendingUp,
-      color: 'text-orange-600 bg-orange-100 dark:bg-orange-900/30 dark:text-orange-400',
-      href: '/expenses',
-    },
-    {
-      label: 'Баланс',
-      value: formatCurrency(summary.balance),
-      icon: summary.balance >= 0 ? ArrowUpRight : ArrowDownRight,
-      color: summary.balance >= 0
-        ? 'text-emerald-600 bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-400'
-        : 'text-red-600 bg-red-100 dark:bg-red-900/30 dark:text-red-400',
-      href: '/reports',
-    },
-  ]
+  const accountsTotal = (types: string[]) => sum(data.cashAccounts.filter((a) => types.includes(a.type)), (a) => ledger.balanceByAccount.get(a.id) ?? 0)
+  const cash = accountsTotal(['cash'])
+  const bank = accountsTotal(['bank'])
+  const funds = accountsTotal(['maintenance_fund', 'repair_fund', 'target_fund'])
 
-  // Recent assessments
-  const recentAssessments = [...assessments]
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-    .slice(0, 5)
+  const period = currentPeriod()
+  const month = cashFlow(data.transactions, `${period}-01`, endOfPeriod(period))
+  const debt = sum(data.apartments, (a) => ledger.debtByApartment.get(a.id) ?? 0)
+  const overdueApartments = data.apartments.filter((a) => (ledger.overdueByApartment.get(a.id) ?? 0) > 0)
+  const active = new Set(data.assessments.filter((a) => a.status === 'published').map((a) => a.id))
+  const items = data.assessmentItems.filter((i) => active.has(i.assessmentId))
+  const charged = sum(items, (i) => i.amount)
+  const collected = charged - sum(items, (i) => itemDue(ledger, i))
 
-  // Overdue assessments
-  const overdueAssessments = assessments.filter(a =>
-    a.status === 'published' && new Date(a.periodEnd) < new Date()
-  ).length
+  const chart = lastPeriods(6).map((p) => {
+    const flow = cashFlow(data.transactions, `${p}-01`, endOfPeriod(p))
+    return { month: formatMonth(p), Приходи: flow.income / 100, Разходи: flow.expenses / 100 }
+  })
 
-  // Pending complaints
-  const pendingComplaints = complaints.filter(c => c.status === 'open' || c.status === 'in_progress').length
-
-  // Upcoming meetings
-  const upcomingMeetings = meetings
-    .filter(m => new Date(m.scheduledAt) >= new Date() && m.status === 'published')
-    .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime())
-    .slice(0, 3)
-
-  // Helper to get building name
-  const getBuildingName = (buildingId: string) => {
-    const building = buildings.find(b => b.id === buildingId)
-    return building?.name || 'Сграда'
-  }
-
-  // Helper to get fee type name
-  const getFeeTypeName = (feeTypeId: string) => {
-    const feeType = feeTypes.find(f => f.id === feeTypeId)
-    return feeType?.name || 'Взнос'
-  }
-
-  // Helper to get meeting type label
-  const getMeetingTypeLabel = (meetingType: string) => {
-    switch (meetingType) {
-      case 'general': return 'Общо'
-      case 'extraordinary': return 'Вънредно'
-      case 'board': return 'Управителен съвет'
-      default: return meetingType
-    }
-  }
+  const meetings = data.meetings.filter((m) => m.status === 'published' || m.status === 'in_progress').sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt)).slice(0, 4)
+  const complaints = data.complaints.filter((c) => c.status === 'open' || c.status === 'in_progress')
+  const payments = [...data.payments].sort((a, b) => b.paymentDate.localeCompare(a.paymentDate) || b.number.localeCompare(a.number)).slice(0, 5)
+  const pendingExpenses = data.expenses.filter((e) => e.status === 'pending').sort((a, b) => (a.dueDate ?? '9').localeCompare(b.dueDate ?? '9')).slice(0, 5)
+  const apartmentNumber = (id: string) => data.apartments.find((a) => a.id === id)?.number ?? '—'
 
   return (
     <div className="space-y-6">
-      {/* Page header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Общ преглед</h1>
-          <p className="text-muted-foreground mt-1">Добре дошли в SmartVhod - платформа за управление на имоти</p>
-        </div>
-        <div className="flex gap-2">
-          <Button asChild variant="outline">
-            <Link to="/reports">Пълен отчет</Link>
-          </Button>
-          <Button asChild>
-            <Link to="/assessments/new">Ново начисление</Link>
-          </Button>
-        </div>
+      <PageHeader
+        title={`Здравейте, ${user.name.split(' ')[0]}`}
+        description={data.buildings.map((b) => b.name).join(', ') || 'Още няма добавени сгради'}
+        actions={canEdit('payments') && (
+          <>
+            <Button variant="outline" asChild><Link to="/expenses/new"><Plus /> Разход</Link></Button>
+            <Button asChild><Link to="/payments/new"><Plus /> Плащане</Link></Button>
+          </>
+        )}
+      />
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+        <StatCard label="Обща наличност" value={formatCurrency(cash + bank + funds)} icon={Banknote} to="/accounts" />
+        <StatCard label="Каса в брой" value={formatCurrency(cash)} icon={Wallet} to="/accounts" />
+        <StatCard label="Банка" value={formatCurrency(bank)} icon={CreditCard} to="/accounts" />
+        <StatCard label="Фондове" value={formatCurrency(funds)} icon={PiggyBank} to="/funds" />
+        <StatCard label="Приходи този месец" value={formatCurrency(month.income)} hint={formatPeriod(period)} icon={TrendingUp} to="/reports" />
+        <StatCard label="Разходи този месец" value={formatCurrency(month.expenses)} hint={formatPeriod(period)} icon={TrendingDown} to="/reports" />
+        <StatCard label="Неплатени задължения" value={formatCurrency(debt)} hint={`${overdueApartments.length} апартамента с просрочие`} icon={AlertTriangle} tone={overdueApartments.length ? 'bad' : undefined} to="/apartments?balance=overdue" />
+        <StatCard label="Събираемост" value={charged ? formatPercent((collected / charged) * 100, 1) : '—'} hint="От всички начисления" icon={Percent} to="/assessments" />
       </div>
 
-      {/* Stats Grid */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        {stats.map((stat) => (
-          <Card key={stat.label} className="hover:shadow-md transition-shadow">
-            <CardContent className="p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground">{stat.label}</p>
-                  <p className="text-2xl font-bold text-foreground mt-1">{stat.value}</p>
-                </div>
-                <div className={cn('p-3 rounded-xl', stat.color)}>
-                  <stat.icon className="h-6 w-6" aria-hidden="true" />
-                </div>
-              </div>
-              {stat.href && (
-                <CardFooter className="pt-0">
-                  <Button variant="ghost" size="sm" asChild className="w-full justify-start">
-                    <Link to={stat.href}>Вижте детайли</Link>
-                  </Button>
-                </CardFooter>
-              )}
-            </CardContent>
-          </Card>
-        ))}
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Card className="min-w-0 lg:col-span-2">
+          <CardHeader><CardTitle>Приходи и разходи, последните 6 месеца (€)</CardTitle></CardHeader>
+          <CardContent>
+            <div className="h-72 text-xs">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chart} margin={{ left: -10 }}>
+                  <CartesianGrid vertical={false} stroke="var(--border)" />
+                  <XAxis dataKey="month" tickLine={false} axisLine={false} tick={{ fill: 'var(--muted-foreground)' }} />
+                  <YAxis tickLine={false} axisLine={false} tick={{ fill: 'var(--muted-foreground)' }} />
+                  <Tooltip formatter={(value) => formatCurrency(Number(value) * 100)} cursor={{ fill: 'var(--muted)' }} contentStyle={{ background: 'var(--popover)', borderColor: 'var(--border)', borderRadius: 6 }} />
+                  <Legend />
+                  <Bar dataKey="Приходи" fill="var(--success)" isAnimationActive={false} radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="Разходи" fill="var(--warning)" isAnimationActive={false} radius={[3, 3, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </CardContent>
+        </Card>
+
+        {canView('meetings') && (
+          <ListCard title="Предстоящи събрания" to="/meetings" empty="Няма обявени събрания" count={meetings.length} icon={Calendar}>
+            {meetings.map((m) => (
+              <Row key={m.id} to={`/meetings/${m.id}`} title={m.title} detail={formatDateTime(m.scheduledAt)} end={<StatusBadge status={MEETING_STATUS[m.status]} />} />
+            ))}
+          </ListCard>
+        )}
       </div>
 
-      {/* Alerts Row */}
-      <div className="grid gap-4 md:grid-cols-3">
-        <Card className="border-warning/50">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <AlertTriangle className="h-5 w-5 text-warning" aria-hidden="true" />
-              Просрочени взноси
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-3xl font-bold text-warning">{overdueAssessments}</div>
-            <p className="text-sm text-muted-foreground mt-1">
-              {overdueAssessments > 0 ? 'Има неплатени взноси след срока' : 'Няма просрочени взноси'}
-            </p>
-            {overdueAssessments > 0 && (
-              <Button asChild variant="outline" size="sm" className="mt-3 w-full">
-                <Link to="/assessments?status=overdue">Преглед</Link>
-              </Button>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card className="border-destructive/50">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <AlertTriangle className="h-5 w-5 text-destructive" aria-hidden="true" />
-              Отворени сигнали
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-3xl font-bold text-destructive">{pendingComplaints}</div>
-            <p className="text-sm text-muted-foreground mt-1">
-              {pendingComplaints > 0 ? 'Има неразгледани сигнали' : 'Всички сигнали са обработени'}
-            </p>
-            {pendingComplaints > 0 && (
-              <Button asChild variant="outline" size="sm" className="mt-3 w-full">
-                <Link to="/complaints?status=open">Преглед</Link>
-              </Button>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card className="border-primary/50">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Calendar className="h-5 w-5 text-primary" aria-hidden="true" />
-              Предстоящи събрания
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-3xl font-bold text-foreground">{upcomingMeetings.length}</div>
-            <p className="text-sm text-muted-foreground mt-1">
-              {upcomingMeetings.length > 0 ? 'Събрания в следващите 30 дни' : 'Няма планирани събрания'}
-            </p>
-            {upcomingMeetings.length > 0 && (
-              <Button asChild variant="outline" size="sm" className="mt-3 w-full">
-                <Link to="/meetings">Преглед</Link>
-              </Button>
-            )}
-          </CardContent>
-        </Card>
+      <div className="grid gap-6 lg:grid-cols-3">
+        <ListCard title="Последни плащания" to="/payments" empty="Още няма плащания" count={payments.length} icon={CreditCard}>
+          {payments.map((p) => (
+            <Row key={p.id} to={`/payments/${p.id}`} title={`Ап. ${apartmentNumber(p.apartmentId)}, ${p.payerName}`} detail={formatDate(p.paymentDate)} end={<span className="font-medium tabular-nums">{formatCurrency(p.amount)}</span>} />
+          ))}
+        </ListCard>
+        <ListCard title="Разходи за плащане" to="/expenses?status=pending" empty="Няма неплатени разходи" count={pendingExpenses.length} icon={Wallet}>
+          {pendingExpenses.map((e) => (
+            <Row key={e.id} to={`/expenses/${e.id}`} title={e.description} detail={`Срок: ${formatDate(e.dueDate)}`} end={<span className="text-right font-medium tabular-nums">{formatCurrency(e.totalAmount)}<span className="sr-only">, {EXPENSE_STATUS.pending.label}</span></span>} />
+          ))}
+        </ListCard>
+        {canView('complaints') && (
+          <ListCard title="Отворени сигнали" to="/complaints" empty="Няма отворени сигнали" count={complaints.length} icon={MessageSquareWarning}>
+            {complaints.slice(0, 5).map((c) => <Row key={c.id} to={`/complaints#${c.id}`} title={c.title} detail={`${c.reporterName}, ${formatDate(c.createdAt)}`} />)}
+          </ListCard>
+        )}
       </div>
-
-      {/* Recent Activity & Upcoming Meetings */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* Recent Assessments */}
-        <Card>
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <CardTitle>Последни начисления</CardTitle>
-              <Button asChild variant="ghost" size="sm">
-                <Link to="/assessments">Всички</Link>
-              </Button>
-            </div>
-          </CardHeader>
-          <CardContent>
-            {recentAssessments.length === 0 ? (
-              <div className="text-center py-8 text-muted-foreground">
-                <Receipt className="h-12 w-12 mx-auto mb-4 opacity-50" aria-hidden="true" />
-                <p>Няма начисления все още</p>
-                <Button asChild variant="outline" className="mt-4">
-                  <Link to="/assessments/new">Създайте първо начисление</Link>
-                </Button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {recentAssessments.map((assessment) => (
-                  <div key={assessment.id} className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
-                    <div className="flex items-center gap-3">
-                      <div className={cn('p-2 rounded-lg', assessment.status === 'paid' && 'bg-emerald-100 text-emerald-600', assessment.status === 'published' && 'bg-blue-100 text-blue-600', assessment.status === 'draft' && 'bg-yellow-100 text-yellow-600', assessment.status === 'cancelled' && 'bg-red-100 text-red-600')}>
-                        <Receipt className="h-4 w-4" aria-hidden="true" />
-                      </div>
-                      <div>
-                        <p className="font-medium text-sm">{getBuildingName(assessment.buildingId)}</p>
-                        <p className="text-xs text-muted-foreground">{getFeeTypeName(assessment.feeTypeId)} • {formatDate(assessment.periodStart)} - {formatDate(assessment.periodEnd)}</p>
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <p className="font-semibold">{formatCurrency(assessment.totalAmount)}</p>
-                      <Badge variant={getStatusVariant(assessment.status)} className="text-xs mt-1">
-                        {getStatusLabel(assessment.status)}
-                      </Badge>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Upcoming Meetings */}
-        <Card>
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <CardTitle>Предстоящи събрания</CardTitle>
-              <Button asChild variant="ghost" size="sm">
-                <Link to="/meetings">Всички</Link>
-              </Button>
-            </div>
-          </CardHeader>
-          <CardContent>
-            {upcomingMeetings.length === 0 ? (
-              <div className="text-center py-8 text-muted-foreground">
-                <Calendar className="h-12 w-12 mx-auto mb-4 opacity-50" aria-hidden="true" />
-                <p>Няма планирани събрания</p>
-                <Button asChild variant="outline" className="mt-4">
-                  <Link to="/meetings/new">Планирай събрание</Link>
-                </Button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {upcomingMeetings.map((meeting) => (
-                  <div key={meeting.id} className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2 rounded-lg bg-primary/10 text-primary">
-                        <Calendar className="h-4 w-4" aria-hidden="true" />
-                      </div>
-                      <div>
-                        <p className="font-medium text-sm">{meeting.title}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {formatDate(meeting.scheduledAt)} • {getBuildingName(meeting.buildingId)}
-                        </p>
-                      </div>
-                    </div>
-                    <Badge variant="outline" className="text-xs">
-                      {meeting.meetingType === 'ordinary' ? 'Обикновено' : 'Вънредно'}
-                    </Badge>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Financial Summary Chart Placeholder */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Финансов преглед</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="p-4 bg-muted/50 rounded-lg">
-              <p className="text-sm text-muted-foreground">Общо начислено</p>
-              <p className="text-2xl font-bold text-foreground">{formatCurrency(summary.totalAssessed)}</p>
-            </div>
-            <div className="p-4 bg-muted/50 rounded-lg">
-              <p className="text-sm text-muted-foreground">Събрано</p>
-              <p className="text-2xl font-bold text-emerald-600">{formatCurrency(summary.totalCollected)}</p>
-            </div>
-            <div className="p-4 bg-muted/50 rounded-lg">
-              <p className="text-sm text-muted-foreground">Разходи</p>
-              <p className="text-2xl font-bold text-orange-600">{formatCurrency(summary.totalExpenses)}</p>
-            </div>
-            <div className="p-4 bg-muted/50 rounded-lg">
-              <p className="text-sm text-muted-foreground">Наличен баланс</p>
-              <p className={cn('text-2xl font-bold', summary.balance >= 0 ? 'text-emerald-600' : 'text-red-600')}>
-                {formatCurrency(summary.balance)}
-              </p>
-            </div>
-          </div>
-          <div className="mt-6 h-48 bg-muted/30 rounded-lg flex items-center justify-center">
-            <p className="text-muted-foreground">График за приходи/разходи (Recharts)</p>
-          </div>
-        </CardContent>
-      </Card>
     </div>
   )
 }
 
-function getStatusVariant(status: string): 'default' | 'secondary' | 'destructive' | 'outline' | 'success' | 'warning' | 'info' {
-  switch (status) {
-    case 'paid': return 'success'
-    case 'published': return 'info'
-    case 'closed': return 'secondary'
-    case 'draft': return 'warning'
-    case 'cancelled': return 'destructive'
-    default: return 'default'
-  }
+function ListCard({ title, to, empty, count, icon, children }: { title: string; to: string; empty: string; count: number; icon: typeof Calendar; children: React.ReactNode }) {
+  return (
+    <Card className="min-w-0">
+      <CardHeader className="flex-row items-center justify-between gap-3 space-y-0">
+        <CardTitle>{title}</CardTitle>
+        <Link to={to} className="text-sm text-primary hover:underline">Всички</Link>
+      </CardHeader>
+      <CardContent>{count ? <ul className="-my-2 divide-y">{children}</ul> : <EmptyState title={empty} icon={icon} />}</CardContent>
+    </Card>
+  )
 }
 
-function getStatusLabel(status: string): string {
-  switch (status) {
-    case 'paid': return 'Платено'
-    case 'published': return 'Публикувано'
-    case 'closed': return 'Затворено'
-    case 'draft': return 'Чернова'
-    case 'cancelled': return 'Анулирано'
-    default: return status
-  }
+function Row({ to, title, detail, end }: { to: string; title: string; detail: string; end?: React.ReactNode }) {
+  return (
+    <li>
+      <Link to={to} className="flex items-center justify-between gap-3 py-2.5 text-sm hover:text-primary">
+        <span className="min-w-0"><span className="block truncate font-medium">{title}</span><span className="text-xs text-muted-foreground">{detail}</span></span>
+        {end}
+      </Link>
+    </li>
+  )
 }

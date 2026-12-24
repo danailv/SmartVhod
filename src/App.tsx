@@ -1,18 +1,15 @@
-import { AppRouter } from './routes'
-import { AuthProvider } from './contexts/AuthContext'
-import { DataProvider } from './contexts/DataContext'
+import { ConfirmProvider } from './components/common/confirm'
 import { Toaster } from './components/ui/toaster'
-import './index.css'
+import { AuthProvider } from './contexts/AuthContext'
+import { AppRouter } from './routes'
 
-function App() {
+export default function App() {
   return (
     <AuthProvider>
-      <DataProvider>
+      <ConfirmProvider>
         <AppRouter />
         <Toaster />
-      </DataProvider>
+      </ConfirmProvider>
     </AuthProvider>
   )
 }
-
-export default App

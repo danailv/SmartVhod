@@ -1,97 +1,130 @@
-import { useState } from 'react'
-import { Search, FileText, Download, Tag } from 'lucide-react'
-import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardHeader, CardTitle, CardFooter } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { useData } from '@/contexts/DataContext'
-import { useAuth } from '@/contexts/AuthContext'
+import { useRef, useState } from 'react'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { Download, FolderOpen, Trash2, Upload } from 'lucide-react'
+import { z } from 'zod'
+import { useConfirm } from '../components/common/confirm'
+import { BuildingFilter, FilterSelect, useBuildingOptions } from '../components/common/filters'
+import { FormDialog, FormInput, FormSelect, FormTextarea } from '../components/common/form'
+import { EmptyState, PageHeader, SearchInput, Toolbar, usePagination } from '../components/common/page'
+import { Button } from '../components/ui/button'
+import { Card } from '../components/ui/card'
+import { Input } from '../components/ui/input'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
+import { useData, useUser } from '../contexts/AuthContext'
+import { downloadDataUrl } from '../lib/export'
+import { DOCUMENT_ACCESS, DOCUMENT_CATEGORY, optionsOf } from '../lib/labels'
+import { addDocument, deleteDocument } from '../lib/operations'
+import { run } from '../lib/run'
+import { formatDate, matches } from '../lib/utils'
+import { choice, optionalText, text } from '../lib/validation'
+import type { Document } from '../types/entities'
+
+const MAX_BYTES = 1024 * 1024
+const formatSize = (bytes: number) => (bytes >= MAX_BYTES ? `${(bytes / MAX_BYTES).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`)
 
 export function Documents() {
   const { documents, buildings } = useData()
-  const { role, user } = useAuth()
-  const [searchTerm, setSearchTerm] = useState('')
+  const { canEdit } = useUser()
+  const editable = canEdit('documents')
+  const confirm = useConfirm()
+  const [uploading, setUploading] = useState(false)
+  const [query, setQuery] = useState('')
+  const [building, setBuilding] = useState('')
+  const [category, setCategory] = useState('')
+  const rows = documents
+    .filter((d) => matches(query, d.title, d.description, d.fileName) && (!building || d.buildingId === building) && (!category || d.category === category))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const page = usePagination(rows)
 
-  const filteredDocuments = documents.filter(d =>
-    (d.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    d.category.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    buildings.find(b => b.id === d.buildingId)?.name.toLowerCase().includes(searchTerm.toLowerCase())) &&
-    (role === 'system_admin' || !user?.buildingIds?.length || user.buildingIds.includes(d.buildingId || ''))
-  )
-
-  const getBuildingName = (id: string) => buildings.find(b => b.id === id)?.name || id
-
-  const formatFileSize = (bytes: number) => {
-    if (bytes < 1024) return bytes + ' B'
-    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
-    return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
+  const remove = async (d: Document) => {
+    if (await confirm({ title: `Изтриване на „${d.title}“?`, description: 'Файлът ще бъде изтрит окончателно.', confirmLabel: 'Изтрий', destructive: true }) !== undefined) run((tx) => deleteDocument(tx, d.id), 'Документът е изтрит')
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Документи</h1>
-          <p className="text-muted-foreground">Протоколи, договори, отчети и нормативни документи на сградата.</p>
-        </div>
-      </div>
-
-      <div className="flex items-center space-x-2">
-        <div className="relative flex-1">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder="Търсене на документ..."
-            className="pl-8"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-          />
-        </div>
-      </div>
-
-      <div className="grid gap-6 md:grid-cols-2">
-        {filteredDocuments.length > 0 ? (
-          filteredDocuments.map(d => (
-            <Card key={d.id} className="flex flex-col">
-              <CardHeader>
-                <div className="flex justify-between items-start">
-                  <div className="flex items-center gap-3">
-                    <div className="p-2 bg-primary/10 rounded-full text-primary">
-                      <FileText className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                        {getBuildingName(d.buildingId || '')}
-                      </div>
-                      <CardTitle className="text-lg">{d.title}</CardTitle>
-                    </div>
-                  </div>
-                  <Badge variant="outline">{d.category}</Badge>
-                </div>
-              </CardHeader>
-              <CardContent className="flex-1 space-y-4">
-                <p className="text-sm text-muted-foreground">{d.description}</p>
-                <div className="flex flex-wrap gap-1">
-                  {d.tags.map(t => (
-                    <span key={t} className="inline-flex items-center text-xs bg-muted px-2 py-1 rounded-md">
-                      <Tag className="mr-1 h-3 w-3" /> {t}
-                    </span>
-                  ))}
-                </div>
-              </CardContent>
-              <CardFooter className="border-t pt-4 flex justify-between items-center text-xs text-muted-foreground">
-                <span>{formatFileSize(d.fileSize)}</span>
-                <Button variant="outline" size="sm" onClick={() => alert(`Изтегляне на ${d.fileName}`)}>
-                  <Download className="mr-2 h-4 w-4" /> Изтегли
-                </Button>
-              </CardFooter>
-            </Card>
-          ))
-        ) : (
-          <div className="col-span-2 text-center py-12 text-muted-foreground">
-            Няма намерени документи.
-          </div>
+      <PageHeader title="Документи" actions={editable && <Button onClick={() => setUploading(true)}><Upload /> Качи документ</Button>} />
+      <Toolbar>
+        <SearchInput value={query} onChange={setQuery} placeholder="Име на документ" />
+        <BuildingFilter value={building} onChange={setBuilding} />
+        <FilterSelect label="Категория" all="Всички категории" options={optionsOf(DOCUMENT_CATEGORY)} value={category} onChange={setCategory} />
+      </Toolbar>
+      <Card>
+        {rows.length === 0 ? <EmptyState icon={FolderOpen} title="Няма документи." /> : (
+          <Table>
+            <TableHeader><TableRow><TableHead>Документ</TableHead><TableHead>Категория</TableHead><TableHead>Сграда</TableHead>{editable && <TableHead>Достъп</TableHead>}<TableHead>Качен</TableHead><TableHead><span className="sr-only">Действия</span></TableHead></TableRow></TableHeader>
+            <TableBody>
+              {page.rows.map((d) => (
+                <TableRow key={d.id}>
+                  <TableCell><span className="font-medium">{d.title}</span><span className="block break-all text-xs text-muted-foreground">{d.fileName}, {formatSize(d.fileSize)}</span></TableCell>
+                  <TableCell>{DOCUMENT_CATEGORY[d.category]}</TableCell><TableCell>{buildings.find((b) => b.id === d.buildingId)?.name}</TableCell>
+                  {editable && <TableCell>{DOCUMENT_ACCESS[d.accessLevel]}</TableCell>}
+                  <TableCell>{formatDate(d.createdAt)}<span className="block text-xs text-muted-foreground">{d.uploadedBy}</span></TableCell>
+                  <TableCell className="whitespace-nowrap text-right">
+                    <Button variant="ghost" size="icon" onClick={() => downloadDataUrl(d.content, d.fileName)} aria-label={`Изтегли ${d.title}`}><Download /></Button>
+                    {editable && <Button variant="ghost" size="icon" onClick={() => remove(d)} aria-label={`Изтрий ${d.title}`}><Trash2 /></Button>}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         )}
-      </div>
+        {page.pager}
+      </Card>
+      {uploading && <UploadDialog onClose={() => setUploading(false)} />}
     </div>
+  )
+}
+
+const schema = z.object({
+  title: text('Въведете име'),
+  description: optionalText,
+  buildingId: choice('Изберете сграда'),
+  category: z.enum(['protocol', 'contract', 'invoice', 'act', 'correspondence', 'legal', 'technical', 'other']),
+  accessLevel: z.enum(['public', 'owners', 'board', 'management']),
+})
+
+const readDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader()
+  reader.onload = () => resolve(reader.result as string)
+  reader.onerror = () => reject(reader.error)
+  reader.readAsDataURL(file)
+})
+
+function UploadDialog({ onClose }: { onClose: () => void }) {
+  const buildingOptions = useBuildingOptions()
+  const fileInput = useRef<HTMLInputElement>(null)
+  const [fileError, setFileError] = useState<string>()
+  const form = useForm({
+    resolver: zodResolver(schema),
+    defaultValues: { title: '', description: '', buildingId: buildingOptions.length === 1 ? buildingOptions[0]!.value : '', category: 'other' as const, accessLevel: 'owners' as const },
+  })
+  const check = (file: File | undefined) => (!file ? 'Изберете файл' : file.size > MAX_BYTES ? 'Файлът е над 1 MB' : undefined)
+
+  return (
+    <FormDialog form={form} title="Качване на документ" submitLabel="Качи" onClose={onClose}
+      onSubmit={async (values) => {
+        const file = fileInput.current?.files?.[0]
+        const problem = check(file)
+        setFileError(problem)
+        if (!file || problem) return
+        try {
+          const content = await readDataUrl(file)
+          if (run((tx) => addDocument(tx, { ...values, fileName: file.name, fileSize: file.size, content }), 'Документът е качен').ok) onClose()
+        } catch {
+          setFileError('Файлът не може да бъде прочетен')
+        }
+      }}>
+      <Input ref={fileInput} type="file" label="Файл" hint="До 1 MB. Файлът се пази само в този браузър." error={fileError} onChange={(e) => {
+        const file = e.target.files?.[0]
+        setFileError(check(file))
+        if (file && !form.getValues('title')) form.setValue('title', file.name.replace(/\.[^.]+$/, ''))
+      }} />
+      <FormInput name="title" label="Име на документа" />
+      <FormSelect name="buildingId" label="Сграда" options={buildingOptions} />
+      <FormSelect name="category" label="Категория" options={optionsOf(DOCUMENT_CATEGORY)} />
+      <FormSelect name="accessLevel" label="Кой го вижда" options={optionsOf(DOCUMENT_ACCESS)} />
+      <FormTextarea name="description" label="Описание (по избор)" rows={2} />
+    </FormDialog>
   )
 }

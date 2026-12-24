@@ -1,90 +1,45 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Plus, Search, FileText } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Badge } from '@/components/ui/badge'
-import { useData } from '@/contexts/DataContext'
-import { useAuth } from '@/contexts/AuthContext'
+import { Download, Plus } from 'lucide-react'
+import { BuildingFilter, FilterSelect } from '../components/common/filters'
+import { PaymentsTable } from '../components/common/finance-tables'
+import { PageHeader, SearchInput, Toolbar } from '../components/common/page'
+import { Button } from '../components/ui/button'
+import { Card } from '../components/ui/card'
+import { useData, useUser } from '../contexts/AuthContext'
+import { downloadCsv } from '../lib/export'
+import { PAYMENT_METHOD, PAYMENT_STATUS, optionsOf } from '../lib/labels'
+import { formatCurrency, formatDate, matches, sum, today } from '../lib/utils'
 
 export function Payments() {
-  const { payments, owners } = useData()
-  const { role } = useAuth()
-  const [searchTerm, setSearchTerm] = useState('')
-  const canEdit = ['system_admin', 'property_manager', 'cashier'].includes(role || '')
-
-  const filteredPayments = payments.filter(p =>
-    (p.reference || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-    owners.find(o => o.id === p.ownerId)?.lastName.toLowerCase().includes(searchTerm.toLowerCase())
-  )
-
-  const getOwnerName = (id: string) => {
-    const owner = owners.find(o => o.id === id)
-    return owner ? `${owner.firstName} ${owner.lastName}` : id
-  }
+  const { payments, apartments } = useData()
+  const { canEdit } = useUser()
+  const [query, setQuery] = useState('')
+  const [building, setBuilding] = useState('')
+  const [method, setMethod] = useState('')
+  const [status, setStatus] = useState('')
+  const number = (id: string) => apartments.find((a) => a.id === id)?.number ?? ''
+  const rows = payments.filter((p) =>
+    matches(query, p.number, p.payerName, p.reference, number(p.apartmentId)) && (!building || p.buildingId === building) && (!method || p.paymentMethod === method) && (!status || p.status === status))
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Плащания</h1>
-          <p className="text-muted-foreground">Управление на входящи плащания от собственици.</p>
-        </div>
-        {canEdit && (
-          <Button asChild>
-            <Link to="/payments/new">
-              <Plus className="mr-2 h-4 w-4" /> Ново плащане
-            </Link>
-          </Button>
-        )}
-      </div>
-
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-4">
-          <CardTitle>История на плащанията</CardTitle>
-          <div className="relative">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="Собственик или референция..."
-              className="pl-8 w-[250px]"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
-          </div>
-        </CardHeader>
-        <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Дата</TableHead>
-                <TableHead>Собственик</TableHead>
-                <TableHead>Сума</TableHead>
-                <TableHead>Метод</TableHead>
-                <TableHead>Референция</TableHead>
-                <TableHead>Статус</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filteredPayments.map((p) => (
-                <TableRow key={p.id}>
-                  <TableCell>{p.paymentDate}</TableCell>
-                  <TableCell>{getOwnerName(p.ownerId)}</TableCell>
-                  <TableCell>{(p.amount / 100).toFixed(2)} лв.</TableCell>
-                  <TableCell>{p.paymentMethod === 'bank_transfer' ? 'Банков превод' : 'Каса'}</TableCell>
-                  <TableCell>{p.reference || '-'}</TableCell>
-                  <TableCell>
-                    <Badge variant={p.status === 'completed' ? 'default' : 'secondary'}>
-                      {p.status === 'completed' ? 'Завършено' : 'Висящо'}
-                    </Badge>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+      <PageHeader
+        title="Плащания"
+        description={`Получени по избраните филтри: ${formatCurrency(sum(rows.filter((p) => p.status === 'completed'), (p) => p.amount))}`}
+        actions={<>
+          <Button variant="outline" disabled={!rows.length} onClick={() => downloadCsv(`plashtania-${today()}`, ['Номер', 'Дата', 'Апартамент', 'Платец', 'Начин', 'Сума €', 'Статус', 'Основание'],
+            rows.map((p) => [p.number, formatDate(p.paymentDate), number(p.apartmentId), p.payerName, PAYMENT_METHOD[p.paymentMethod], p.amount / 100, PAYMENT_STATUS[p.status].label, p.reference ?? '']))}><Download /> Експорт</Button>
+          {canEdit('payments') && <Button asChild><Link to="/payments/new"><Plus /> Ново плащане</Link></Button>}
+        </>}
+      />
+      <Toolbar>
+        <SearchInput value={query} onChange={setQuery} placeholder="Номер, платец или апартамент" />
+        <BuildingFilter value={building} onChange={setBuilding} />
+        <FilterSelect label="Начин на плащане" all="Всички начини" options={optionsOf(PAYMENT_METHOD)} value={method} onChange={setMethod} />
+        <FilterSelect label="Статус" all="Всички статуси" options={optionsOf(PAYMENT_STATUS)} value={status} onChange={setStatus} />
+      </Toolbar>
+      <Card><PaymentsTable payments={rows} empty="Няма плащания, които отговарят на филтрите." /></Card>
     </div>
   )
 }

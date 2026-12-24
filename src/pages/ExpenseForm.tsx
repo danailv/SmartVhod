@@ -1,198 +1,105 @@
-import { useForm } from 'react-hook-form'
+import { useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import * as z from 'zod'
-import { useNavigate } from 'react-router-dom'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Select } from '@/components/ui/select'
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { useData } from '@/contexts/DataContext'
-import { useToast } from '@/components/ui/use-toast'
+import { Plus } from 'lucide-react'
+import { z } from 'zod'
+import { useBuildingOptions } from '../components/common/filters'
+import { FormDialog, FormGrid, FormInput, FormPage, FormSelect } from '../components/common/form'
+import { NotFoundCard } from '../components/common/page'
+import { Button } from '../components/ui/button'
+import { useData } from '../contexts/AuthContext'
+import { EXPENSE_CATEGORY, optionsOf } from '../lib/labels'
+import { saveExpense, saveSupplier } from '../lib/operations'
+import { run } from '../lib/run'
+import { formatCurrency, today } from '../lib/utils'
+import { choice, date, euros, money, optionalChoice, optionalDate, optionalMoney, optionalPhone, optionalText, text } from '../lib/validation'
 
-const formSchema = z.object({
-  buildingId: z.string().min(1, 'Изберете сграда'),
-  supplierId: z.string().optional(),
-  cashAccountId: z.string().min(1, 'Изберете сметка'),
-  amount: z.number().positive('Сумата трябва да е положителна'),
-  vatAmount: z.number().nonnegative('Невалидна стойност'),
-  totalAmount: z.number().positive('Невалидна сума'),
-  date: z.string().min(1, 'Дата'),
-  category: z.enum(['maintenance', 'repair', 'utility', 'insurance', 'management', 'legal', 'other']),
-  description: z.string().min(1),
+const schema = z.object({
+  buildingId: choice('Изберете сграда'),
+  description: text('Опишете разхода'),
+  category: z.enum(['utility', 'cleaning', 'elevator', 'maintenance', 'repair', 'management', 'insurance', 'legal', 'other']),
+  supplierId: optionalChoice,
+  invoiceNumber: optionalText,
+  amount: money,
+  vatAmount: optionalMoney,
+  date,
+  dueDate: optionalDate,
+  cashAccountId: choice('Изберете каса или сметка'),
 })
 
 export function ExpenseForm() {
+  const { id } = useParams()
   const navigate = useNavigate()
-  const { buildings, suppliers, cashAccounts, createExpense } = useData()
-  const { toast } = useToast()
-
-  const form = useForm<z.infer<typeof formSchema>>({
-    resolver: zodResolver(formSchema),
+  const data = useData()
+  const buildingOptions = useBuildingOptions()
+  const [addingSupplier, setAddingSupplier] = useState(false)
+  const expense = data.expenses.find((e) => e.id === id)
+  const accountsOf = (buildingId: string) => data.cashAccounts.filter((a) => a.buildingId === buildingId && a.isActive)
+  const initialBuilding = expense?.buildingId ?? (buildingOptions.length === 1 ? buildingOptions[0]!.value : '')
+  const form = useForm({
+    resolver: zodResolver(schema),
     defaultValues: {
-      buildingId: '',
-      supplierId: '',
-      cashAccountId: '',
-      amount: 0,
-      vatAmount: 0,
-      totalAmount: 0,
-      date: new Date().toISOString().split('T')[0],
-      category: 'utility',
-      description: '',
+      buildingId: initialBuilding, description: expense?.description ?? '', category: expense?.category ?? 'maintenance', supplierId: expense?.supplierId ?? '',
+      invoiceNumber: expense?.invoiceNumber ?? '', amount: euros(expense?.amount) as unknown, vatAmount: euros(expense?.vatAmount ?? 0) as unknown,
+      date: expense?.date ?? today(), dueDate: expense?.dueDate ?? '', cashAccountId: expense?.cashAccountId ?? accountsOf(initialBuilding)[0]?.id ?? '',
     },
   })
-
-  const onSubmit = (values: z.infer<typeof formSchema>) => {
-    createExpense({
-      ...values,
-      status: 'paid',
-      invoiceNumber: `INV-${Date.now()}`,
-      invoiceDate: values.date,
-      attachments: [],
-    })
-    toast({ title: 'Фактурата е създадена' })
-    navigate('/expenses')
-  }
-
-  const categoryOptions = [
-    { value: 'maintenance', label: 'Поддръжка' },
-    { value: 'repair', label: 'Ремонт' },
-    { value: 'utility', label: 'Комунални услуги' },
-    { value: 'insurance', label: 'Застраховка' },
-    { value: 'management', label: 'Управление' },
-    { value: 'legal', label: 'Правни услуги' },
-    { value: 'other', label: 'Друго' },
-  ]
+  const [buildingId, amount, vat] = useWatch({ control: form.control, name: ['buildingId', 'amount', 'vatAmount'] })
+  const net = Number(amount) || 0
+  if (id && !expense) return <NotFoundCard back="/expenses" title="Разходът не е намерен" />
+  if (expense && expense.status !== 'pending') return <NotFoundCard back={`/expenses/${id}`} title="Само неплатен разход може да се редактира" />
 
   return (
-    <Card className="max-w-2xl mx-auto">
-      <CardHeader>
-        <CardTitle>Нова фактура/разход</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <FormField
-              control={form.control}
-              name="buildingId"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Сграда</FormLabel>
-                  <Select
-                    options={buildings.map(b => ({ value: b.id, label: b.name }))}
-                    placeholder="Изберете сграда"
-                    onValueChange={field.onChange}
-                    value={field.value}
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="supplierId"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Доставчик</FormLabel>
-                  <Select
-                    options={suppliers.map(s => ({ value: s.id, label: s.name }))}
-                    placeholder="Изберете доставчик"
-                    onValueChange={field.onChange}
-                    value={field.value}
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="cashAccountId"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Сметка</FormLabel>
-                  <Select
-                    options={cashAccounts.map(c => ({ value: c.id, label: c.name }))}
-                    placeholder="Изберете сметка"
-                    onValueChange={field.onChange}
-                    value={field.value}
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="amount"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Сума без ДДС</FormLabel>
-                  <Input type="number" {...field} />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="vatAmount"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>ДДС сума</FormLabel>
-                  <Input type="number" {...field} />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="totalAmount"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Обща сума</FormLabel>
-                  <Input type="number" {...field} />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="date"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Дата</FormLabel>
-                  <Input type="date" {...field} />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="category"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Категория</FormLabel>
-                  <Select
-                    options={categoryOptions}
-                    placeholder="Изберете категория"
-                    onValueChange={field.onChange}
-                    value={field.value}
-                  />
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="description"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Описание</FormLabel>
-                  <Input {...field} />
-                </FormItem>
-              )}
-            />
-            <div className="flex justify-end gap-2 pt-4">
-              <Button variant="outline" type="button" onClick={() => navigate('/expenses')}>Отмяна</Button>
-              <Button type="submit">Запази</Button>
-            </div>
-          </form>
-        </Form>
-      </CardContent>
-    </Card>
+    <>
+      <FormPage
+        form={form}
+        title={expense ? `Редакция на ${expense.number}` : 'Нов разход'}
+        description="Разходът се записва като неплатен. Парите излизат от касата, когато го платите."
+        back={expense ? `/expenses/${id}` : '/expenses'}
+        onSubmit={(values) => {
+          const result = run((tx) => saveExpense(tx, values, id), 'Разходът е записан')
+          if (result.ok) navigate(`/expenses/${result.value.id}`)
+        }}
+      >
+        <FormInput name="description" label="Описание" placeholder="напр. Почистване на входа, март" />
+        <FormGrid>
+          <FormSelect name="buildingId" label="Сграда" options={buildingOptions} onChange={(next) => form.setValue('cashAccountId', accountsOf(next)[0]?.id ?? '')} />
+          <FormSelect name="category" label="Вид" options={optionsOf(EXPENSE_CATEGORY)} />
+          <div>
+            <FormSelect name="supplierId" label="Доставчик (по избор)" options={[{ value: '', label: 'Без доставчик' }, ...data.suppliers.map((s) => ({ value: s.id, label: s.name }))]} />
+            <Button type="button" variant="link" size="sm" className="h-auto px-0 pt-1.5" onClick={() => setAddingSupplier(true)}><Plus /> Нов доставчик</Button>
+          </div>
+          <FormInput name="invoiceNumber" label="Фактура № (по избор)" />
+          <FormInput name="amount" label="Сума без ДДС (€)" type="number" step="0.01" min={0} />
+          <div>
+            <FormInput name="vatAmount" label="ДДС (€)" type="number" step="0.01" min={0} />
+            {net > 0 && <Button type="button" variant="link" size="sm" className="h-auto px-0 pt-1.5" onClick={() => form.setValue('vatAmount', (net * 0.2).toFixed(2), { shouldValidate: true })}>Изчисли 20% ДДС</Button>}
+          </div>
+          <FormInput name="date" label="Дата на документа" type="date" />
+          <FormInput name="dueDate" label="Срок за плащане (по избор)" type="date" />
+          <FormSelect name="cashAccountId" label="Плаща се от" disabled={!buildingId} options={accountsOf(buildingId).map((a) => ({ value: a.id, label: `${a.name} (${formatCurrency(data.ledger.balanceByAccount.get(a.id) ?? 0)})` }))} />
+        </FormGrid>
+        <p className="flex justify-between rounded-md bg-muted px-4 py-3 text-sm font-medium"><span>Общо</span><span className="tabular-nums">{formatCurrency(Math.round((net + (Number(vat) || 0)) * 100))}</span></p>
+      </FormPage>
+      {addingSupplier && <SupplierDialog onClose={() => setAddingSupplier(false)} onSaved={(supplierId) => form.setValue('supplierId', supplierId)} />}
+    </>
+  )
+}
+
+const supplierSchema = z.object({ name: text('Въведете име'), vatNumber: optionalText, phone: optionalPhone, contactPerson: optionalText })
+
+function SupplierDialog({ onClose, onSaved }: { onClose: () => void; onSaved: (id: string) => void }) {
+  const form = useForm({ resolver: zodResolver(supplierSchema), defaultValues: { name: '', vatNumber: '', phone: '', contactPerson: '' } })
+  return (
+    <FormDialog form={form} title="Нов доставчик" onClose={onClose} onSubmit={(values) => {
+      const result = run((tx) => saveSupplier(tx, values), 'Доставчикът е добавен')
+      if (result.ok) { onSaved(result.value.id); onClose() }
+    }}>
+      <FormInput name="name" label="Име" />
+      <FormInput name="vatNumber" label="ЕИК / ДДС номер (по избор)" />
+      <FormInput name="contactPerson" label="Лице за контакт (по избор)" />
+      <FormInput name="phone" label="Телефон (по избор)" type="tel" />
+    </FormDialog>
   )
 }

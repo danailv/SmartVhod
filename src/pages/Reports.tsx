@@ -1,108 +1,65 @@
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell
-} from 'recharts'
-import { useData } from '@/contexts/DataContext'
+import { useState } from 'react'
+import { Download, Printer } from 'lucide-react'
+import { BuildingFilter } from '../components/common/filters'
+import { EmptyState, PageHeader, Toolbar } from '../components/common/page'
+import { Button } from '../components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
+import { Input } from '../components/ui/input'
+import { Select } from '../components/ui/select'
+import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '../components/ui/table'
+import { useData } from '../contexts/AuthContext'
+import { downloadCsv, escapeHtml, htmlTable, printDocument } from '../lib/export'
+import { REPORTS } from '../lib/reports'
+import { cn, currentPeriod, endOfPeriod, formatCurrency, formatDate, lastPeriods } from '../lib/utils'
+
+const NAMES: Record<keyof typeof REPORTS, string> = {
+  monthly: 'Приходи и разходи', expenses: 'Разходи по видове', debts: 'Задължения', collection: 'Събираемост', accounts: 'Каси и сметки', payments: 'Плащания', funds: 'Целеви фондове',
+}
+/** These show the situation today, so a period does not apply */
+const CURRENT: (keyof typeof REPORTS)[] = ['debts', 'funds']
+
+const cell = (value: string | number) => (typeof value === 'number' ? formatCurrency(value) : value)
 
 export function Reports() {
-  const { payments, expenses } = useData()
-
-  // Prepare data for income vs expense chart
-  const monthlyData = [
-    { month: 'Ян', income: 4500, expense: 3200 },
-    { month: 'Фев', income: 5200, expense: 3800 },
-    { month: 'Мар', income: 4800, expense: 4100 },
-    { month: 'Апр', income: 6100, expense: 3500 },
-    { month: 'Май', income: 5500, expense: 3900 },
-    { month: 'Юни', income: 5900, expense: 4200 },
-  ]
-
-  const categoryData = [
-    { name: 'Електричество', value: 1200 },
-    { name: 'Вода', value: 800 },
-    { name: 'Поддръжка', value: 1500 },
-    { name: 'Управление', value: 2000 },
-    { name: 'Други', value: 500 },
-  ]
-
-  const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8']
+  const data = useData()
+  const [kind, setKind] = useState<keyof typeof REPORTS>('monthly')
+  const [building, setBuilding] = useState('')
+  const [from, setFrom] = useState(`${lastPeriods(6)[0]}-01`)
+  const [to, setTo] = useState(endOfPeriod(currentPeriod()))
+  const usesPeriod = !CURRENT.includes(kind)
+  const report = REPORTS[kind]({ data, buildingId: building, from: from || '0000-01-01', to: to || '9999-12-31' })
+  const buildingName = data.buildings.find((b) => b.id === building)?.name ?? data.buildings.map((b) => b.name).join(', ')
+  const all = report.total ? [...report.rows, report.total] : report.rows
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Финансови отчети</h1>
-        <p className="text-muted-foreground">Анализ на приходите, разходите и събираемостта.</p>
-      </div>
-
-      <Tabs defaultValue="overview" className="space-y-4">
-        <TabsList>
-          <TabsTrigger value="overview">Общ преглед</TabsTrigger>
-          <TabsTrigger value="income">Приходи</TabsTrigger>
-          <TabsTrigger value="expenses">Разходи</TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="overview" className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-7">
-            <Card className="col-span-4">
-              <CardHeader>
-                <CardTitle>Приходи срещу Разходи</CardTitle>
-              </CardHeader>
-              <CardContent className="pl-2">
-                <div className="h-[350px]">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={monthlyData}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                      <XAxis dataKey="month" />
-                      <YAxis />
-                      <Tooltip />
-                      <Bar dataKey="income" fill="#10b981" name="Приходи" radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="expense" fill="#f43f5e" name="Разходи" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="col-span-3">
-              <CardHeader>
-                <CardTitle>Разходи по категории</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="h-[350px]">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={categoryData}
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={60}
-                        outerRadius={80}
-                        paddingAngle={5}
-                        dataKey="value"
-                      >
-                        {categoryData.map((entry, index) => (
-                          <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                        ))}
-                      </Pie>
-                      <Tooltip />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-              </CardContent>
-            </Card>
+      <PageHeader title="Отчети" actions={<>
+        <Button variant="outline" disabled={!report.rows.length} onClick={() => downloadCsv(`otchet-${kind}`, report.header, all.map((r) => r.map((v) => (typeof v === 'number' ? v / 100 : v))))}><Download /> Excel (CSV)</Button>
+        <Button variant="outline" disabled={!report.rows.length} onClick={() => printDocument(report.title, `<p>${escapeHtml(buildingName)}${usesPeriod ? `<br>Период: ${formatDate(from)} – ${formatDate(to)}` : ''}</p>${report.note ? `<p>${escapeHtml(report.note)}</p>` : ''}${htmlTable(report.header, all.map((r) => r.map(cell)))}`)}><Printer /> Печат / PDF</Button>
+      </>} />
+      <Toolbar>
+        <Select aria-label="Отчет" className="sm:w-60" options={Object.entries(NAMES).map(([value, label]) => ({ value, label }))} value={kind} onValueChange={(v) => setKind(v as typeof kind)} />
+        <BuildingFilter value={building} onChange={setBuilding} />
+        {usesPeriod && (
+          <div className="flex items-center gap-2">
+            <Input type="date" aria-label="От дата" value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
+            <span aria-hidden="true">–</span>
+            <Input type="date" aria-label="До дата" value={to} min={from} onChange={(e) => setTo(e.target.value)} />
           </div>
-        </TabsContent>
-      </Tabs>
+        )}
+      </Toolbar>
+      <Card>
+        <CardHeader><CardTitle>{report.title}</CardTitle>{report.note && <p className="text-sm text-muted-foreground">{report.note}</p>}</CardHeader>
+        {report.rows.length === 0 ? <CardContent><EmptyState title="Няма данни за избрания период." /></CardContent> : (
+          <Table>
+            <TableHeader><TableRow>{report.header.map((h, i) => <TableHead key={h} className={cn(typeof report.rows[0]?.[i] === 'number' && 'text-right')}>{h}</TableHead>)}</TableRow></TableHeader>
+            <TableBody>
+              {report.rows.map((row, index) => <TableRow key={index}>{row.map((v, i) => <TableCell key={i} className={cn(typeof v === 'number' && 'whitespace-nowrap text-right tabular-nums')}>{cell(v)}</TableCell>)}</TableRow>)}
+            </TableBody>
+            {report.total && <TableFooter><TableRow>{report.total.map((v, i) => <TableCell key={i} className={cn('font-semibold', typeof v === 'number' && 'whitespace-nowrap text-right tabular-nums')}>{cell(v)}</TableCell>)}</TableRow></TableFooter>}
+          </Table>
+        )}
+      </Card>
     </div>
   )
 }
