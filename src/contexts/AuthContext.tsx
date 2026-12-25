@@ -1,7 +1,9 @@
 import { createContext, useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import type { AppState, User } from '../types/entities'
 import { canEdit, canView, type Section } from '../lib/permissions'
+import { monthlyFees } from '../lib/operations'
 import { getLedger, type Ledger } from '../lib/selectors'
+import { currentPeriod } from '../lib/utils'
 import { getSession, subscribe, type Session } from '../lib/session'
 
 interface AuthContextType {
@@ -40,6 +42,15 @@ export function useUser() {
     canEdit: (section: Section) => canEdit(user.role, section),
     canView: (section: Section) => canView(user.role, section),
   }
+}
+
+/** This month's fees that still wait to be charged. Empty for people who cannot charge them. */
+export function useWaitingFees() {
+  const data = useData()
+  const { canEdit } = useUser()
+  const building = data.buildings[0]
+  if (!building || !canEdit('assessments')) return []
+  return monthlyFees(data, building.id, currentPeriod()).filter((fee) => !fee.problem && !fee.wasCancelled)
 }
 
 /** Everything the signed-in user may see, plus the calculated balances. */

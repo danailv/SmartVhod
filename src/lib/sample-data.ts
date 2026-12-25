@@ -179,7 +179,7 @@ export function createSampleData(): AppState {
       for (const apartment of apartments.filter((a) => a.buildingId === rule.buildingId)) {
         assessmentItems.push({
           ...issued, id: `${id}-${apartment.id}`, assessmentId: id, apartmentId: apartment.id,
-          amount: rule.calculationMethod === 'fixed' ? rule.fixedAmount : Math.round(rule.amountPerIdealPart * apartment.idealParts),
+          amount: rule.calculationMethod === 'fixed' ? rule.fixedAmount : Math.round(rule.amountPerIdealPart * (apartment.idealParts ?? 0)),
         })
       }
     }
@@ -239,7 +239,7 @@ export function createSampleData(): AppState {
   // ─── Meetings ──────────────────────────────────────────────────────────────
   const vote = (id: string, title: string, majority: AgendaItem['majority'] = 'half_represented'): AgendaItem => ({ id, title, type: 'vote', majority })
   const pastDate = daysFromNow(-100, 18, 30)
-  const attendance = apartments.slice(0, 24).map((a, i) => ({ apartmentId: a.id, idealParts: a.idealParts, proxyName: i === 6 ? 'Весела Христова' : undefined }))
+  const attendance = apartments.slice(0, 24).map((a, i) => ({ apartmentId: a.id, idealParts: a.idealParts ?? 0, proxyName: i === 6 ? 'Весела Христова' : undefined }))
   const meetings: AppState['meetings'] = [
     {
       ...stamp(-125), id: 'mtg-1', buildingId: 'bld-1', title: `Редовно общо събрание ${pastDate.getFullYear()}`, description: 'Годишен отчет и бюджет.',

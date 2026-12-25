@@ -1,10 +1,10 @@
 import type {
   AgendaItem, Apartment, Assessment, AssessmentItem, Attendance, CalculationMethod, CashAccount, ComplaintStatus,
-  Expense, FeeRates, Meeting, NewRow, Ownership, Payment, PaymentAllocation, User, VoteChoice,
+  Expense, FeeRates, FeeType, Meeting, NewRow, Ownership, Payment, PaymentAllocation, User, VoteChoice,
 } from '../types/entities'
 import type { Tx } from './tx'
 import { apartmentResidents, currentOwnerships, getLedger, itemDue, ownerApartments, ownerName, quorum, voteResult } from './selectors'
-import { formatCurrency, formatPercent, formatPeriod, generateId, splitAmount, sum, today } from './utils'
+import { byNumber, formatCurrency, formatPercent, formatPeriod, generateId, splitAmount, sum, today } from './utils'
 
 /**
  * Every change to the data goes through one of these functions. They run on the server (src/server/api.ts).
@@ -133,6 +133,51 @@ export function saveApartment(tx: Tx, data: NewRow<'apartments'>, owners: OwnerS
   return apartment
 }
 
+/** Ideal parts are kept to four decimals, so 100% is a million of these steps */
+const PART_STEPS = 10_000
+
+/**
+ * Ideal parts by area. What is still free of the 100% goes to the apartments without a value,
+ * or with `all` everything is calculated again. Also used for the preview.
+ */
+export function calculateIdealParts(state: Tx['state'], buildingId: string, all: boolean): { apartment: Apartment; idealParts: number }[] {
+  const apartments = state.apartments.filter((a) => a.buildingId === buildingId)
+  const targets = apartments.filter((a) => all || a.idealParts === undefined)
+  if (targets.length === 0) throw new Error('Всички апартаменти вече имат идеални части.')
+  const taken = all ? 0 : sum(apartments, (a) => a.idealParts ?? 0)
+  const free = Math.round((100 - taken) * PART_STEPS)
+  if (free < targets.length) throw new Error(`Въведените идеални части вече правят ${formatPercent(taken)} и за останалите апартаменти не остава нищо. Преизчислете всички.`)
+  const steps = splitAmount(free, targets.map((a) => a.area))
+  return targets.map((apartment, i) => ({ apartment, idealParts: (steps[i] ?? 0) / PART_STEPS }))
+}
+
+export function fillIdealParts(tx: Tx, buildingId: string, all: boolean) {
+  const building = tx.get('buildings', buildingId)
+  const changed = calculateIdealParts(tx.state, buildingId, all).filter(({ apartment, idealParts }) => apartment.idealParts !== idealParts)
+  // Attendance and votes keep the ideal parts they were counted with, so these must not change halfway
+  if (tx.state.meetings.some((m) => m.buildingId === buildingId && isVotingOpen(m) && m.attendance.some((a) => changed.some((c) => c.apartment.id === a.apartmentId)))) {
+    throw new Error('В момента се гласува на общо събрание. Преизчислете идеалните части, след като приключи.')
+  }
+  for (const { apartment, idealParts } of changed) tx.update('apartments', apartment.id, { idealParts })
+  tx.log('update', 'apartments', { id: buildingId, name: `Идеални части по площ, ${building.name}`, buildingId }, {
+    oldValues: Object.fromEntries(changed.map(({ apartment }) => [apartment.number, apartment.idealParts ?? null])),
+    newValues: Object.fromEntries(changed.map(({ apartment, idealParts }) => [apartment.number, idealParts])),
+  })
+}
+
+/** Sums and votes that go by ideal parts would be wrong if some apartments have none */
+function requireIdealParts(apartments: Apartment[]) {
+  const missing = apartments.filter((a) => a.idealParts === undefined).sort(byNumber)
+  if (missing.length === 0) return
+  const names = missing.slice(0, 5).map((a) => a.number).join(', ')
+  throw new Error(`Няма идеални части за ап. ${names}${missing.length > 5 ? ` и още ${missing.length - 5}` : ''}. Въведете ги или ги изчислете в „Апартаменти“.`)
+}
+
+const partsOf = (apartment: Apartment) => {
+  requireIdealParts([apartment])
+  return apartment.idealParts!
+}
+
 export function deleteApartment(tx: Tx, id: string) {
   const apartment = tx.get('apartments', id)
   if (tx.state.assessmentItems.some((i) => i.apartmentId === id) || tx.state.payments.some((p) => p.apartmentId === id)) {
@@ -226,7 +271,7 @@ export function calculateFee(method: CalculationMethod, rates: FeeRates, apartme
   const parts = {
     fixed: rates.fixedAmount,
     per_person: rates.amountPerPerson * persons,
-    ideal_parts: rates.amountPerIdealPart * apartment.idealParts,
+    ideal_parts: rates.amountPerIdealPart * (apartment.idealParts ?? 0),
     area: rates.amountPerSqm * apartment.area,
   }
   return Math.round(method === 'hybrid' ? parts.fixed + parts.per_person + parts.ideal_parts + parts.area : parts[method])
@@ -290,13 +335,15 @@ export function calculateAssessment(state: Tx['state'], input: AssessmentInput):
   if (input.split) {
     requirePositive(input.split.total)
     const by = input.split.by
-    const weights = apartments.map((a) => (by === 'equal' ? 1 : by === 'ideal_parts' ? a.idealParts : by === 'area' ? a.area : persons(a)))
+    if (by === 'ideal_parts') requireIdealParts(apartments)
+    const weights = apartments.map((a) => (by === 'equal' ? 1 : by === 'ideal_parts' ? partsOf(a) : by === 'area' ? a.area : persons(a)))
     if (sum(weights, (w) => w) <= 0) throw new Error('Няма данни, по които сумата да бъде разпределена.')
     amounts = splitAmount(input.split.total, weights)
     formula = `${formatCurrency(input.split.total)}, разпределени ${DISTRIBUTION_TEXT[by]}`
   } else {
     const rule = state.feeRules.find((r) => r.buildingId === input.buildingId && r.feeTypeId === input.feeTypeId && r.isActive)
     if (!rule) throw new Error('Няма активно правило за тази такса в сградата. Добавете го в „Такси и правила“ или разпределете обща сума.')
+    if (rule.calculationMethod === 'ideal_parts' || (rule.calculationMethod === 'hybrid' && rule.amountPerIdealPart > 0)) requireIdealParts(apartments)
     amounts = apartments.map((a) => calculateFee(rule.calculationMethod, rule, a, persons(a)))
     formula = describeRates(rule.calculationMethod, rule)
   }
@@ -319,6 +366,53 @@ export function generateAssessment(tx: Tx, input: AssessmentInput) {
   tx.log('assessment', 'assessments', { id: assessment.id, name: `${feeType.name}, ${formatPeriod(period)}`, buildingId },
     { newValues: { apartments: items.length, total: sum(items, (i) => i.amount), formula } })
   return assessment
+}
+
+export interface MonthlyFee {
+  feeType: FeeType
+  formula: string
+  items: { apartment: Apartment; amount: number }[]
+  total: number
+  /** Why it cannot be charged */
+  problem?: string
+  /** Someone already took it back for this month, so it is not suggested again */
+  wasCancelled: boolean
+}
+
+/** The fees with an active rule that are not charged yet for a month. One-off fees are left out. */
+export function monthlyFees(state: Tx['state'], buildingId: string, period: string): MonthlyFee[] {
+  return state.feeRules.filter((r) => r.buildingId === buildingId && r.isActive).flatMap((rule) => {
+    const feeType = state.feeTypes.find((f) => f.id === rule.feeTypeId)
+    if (!feeType?.isActive || feeType.category === 'extraordinary' || feeType.category === 'penalty') return []
+    const charged = state.assessments.filter((a) => a.buildingId === buildingId && a.feeTypeId === feeType.id && a.period === period)
+    if (charged.some((a) => a.status !== 'cancelled')) return []
+    const fee = { feeType, wasCancelled: charged.length > 0 }
+    try {
+      const { formula, items } = calculateAssessment(state, { buildingId, feeTypeId: feeType.id, period, dueDate: '' })
+      return [{ ...fee, formula, items, total: sum(items, (i) => i.amount) }]
+    } catch (error) {
+      return [{ ...fee, formula: '', items: [], total: 0, problem: (error as Error).message }]
+    }
+  })
+}
+
+export interface MonthInput {
+  buildingId: string
+  period: string
+  dueDate: string
+  /** The totals the person saw and confirmed */
+  fees: { feeTypeId: string; total: number }[]
+}
+
+/** Charges several fees for one month. Either all of them are charged or none. */
+export function generateMonth(tx: Tx, { buildingId, period, dueDate, fees }: MonthInput) {
+  if (fees.length === 0) throw new Error('Изберете поне една такса.')
+  for (const { feeTypeId, total } of fees) {
+    const { id } = generateAssessment(tx, { buildingId, feeTypeId, period, dueDate })
+    if (sum(tx.state.assessmentItems.filter((i) => i.assessmentId === id), (i) => i.amount) !== total) {
+      throw new Error(`Сумите за „${tx.get('feeTypes', feeTypeId).name}“ се промениха междувременно. Прегледайте ги и опитайте отново.`)
+    }
+  }
 }
 
 /** Takes the charges back. What was already paid for them becomes credit. */
@@ -615,6 +709,7 @@ export function saveMeeting(tx: Tx, input: MeetingInput, id?: string) {
 export function publishMeeting(tx: Tx, id: string) {
   const meeting = tx.get('meetings', id)
   if (meeting.status !== 'draft') throw new Error('Събранието вече е обявено.')
+  requireIdealParts(tx.state.apartments.filter((a) => a.buildingId === meeting.buildingId))
   tx.update('meetings', id, { status: 'published' })
   tx.insert('announcements', {
     buildingId: meeting.buildingId,
@@ -655,7 +750,7 @@ export function setAttendance(tx: Tx, meetingId: string, apartmentId: string, pr
   }
   const previous = meeting.attendance.find((a) => a.apartmentId === apartmentId)
   const others = meeting.attendance.filter((a) => a.apartmentId !== apartmentId)
-  const entry: Attendance = { apartmentId, idealParts: apartment.idealParts, proxyName: proxyName?.trim() || undefined, online: previous?.online }
+  const entry: Attendance = { apartmentId, idealParts: partsOf(apartment), proxyName: proxyName?.trim() || undefined, online: previous?.online }
   tx.update('meetings', meetingId, { attendance: present ? [...others, entry] : others })
 }
 
@@ -674,7 +769,7 @@ export function castVote(tx: Tx, meetingId: string, agendaItemId: string, apartm
       throw new Error('Можете да гласувате само за собствените си имоти.')
     }
     if (!meeting.attendance.some((a) => a.apartmentId === apartmentId)) {
-      tx.update('meetings', meetingId, { attendance: [...meeting.attendance, { apartmentId, idealParts: apartment.idealParts, online: true }] })
+      tx.update('meetings', meetingId, { attendance: [...meeting.attendance, { apartmentId, idealParts: partsOf(apartment), online: true }] })
     }
   } else if (role === 'property_manager' || role === 'system_admin') {
     if (!meeting.attendance.some((a) => a.apartmentId === apartmentId)) throw new Error('Първо отбележете, че апартаментът присъства.')
@@ -683,7 +778,7 @@ export function castVote(tx: Tx, meetingId: string, agendaItemId: string, apartm
   }
 
   const existing = tx.state.votes.find((v) => v.agendaItemId === agendaItemId && v.apartmentId === apartmentId)
-  const vote = { meetingId, agendaItemId, apartmentId, idealParts: apartment.idealParts, choice, castBy: tx.actor.name }
+  const vote = { meetingId, agendaItemId, apartmentId, idealParts: partsOf(apartment), choice, castBy: tx.actor.name }
   if (existing) tx.update('votes', existing.id, vote)
   else tx.insert('votes', vote)
   tx.log('vote', 'votes', { id: agendaItemId, name: `${item.title}, ап. ${apartment.number}`, buildingId: meeting.buildingId },
@@ -792,12 +887,12 @@ export function saveUser(tx: Tx, data: NewRow<'users'>, id?: string) {
 const MAX_REQUESTS = 50
 
 /** Someone signed up on their own. The administrator decides who they are. */
-export function requestAccess(tx: Tx, data: { name: string; email: string; phone?: string; authId: string; role: 'owner' | 'resident'; apartment: string }) {
-  const { role, apartment, ...person } = data
+export function requestAccess(tx: Tx, data: { name: string; email: string; phone?: string; authId: string; role: 'owner' | 'resident'; apartment: string; emailConfirmed: boolean }) {
+  const { role, apartment, emailConfirmed, ...person } = data
   const email = person.email.trim().toLowerCase()
   if (tx.state.users.some((u) => u.email === email)) throw new Error('Вече има потребител с този имейл.')
   if (tx.state.users.filter((u) => u.request).length >= MAX_REQUESTS) throw new Error('Има твърде много чакащи заявки. Обърнете се към администратора.')
-  const user = tx.insert('users', { ...person, email, role, buildingIds: [], isActive: false, request: { role, apartment } })
+  const user = tx.insert('users', { ...person, email, role, buildingIds: [], isActive: false, request: { role, apartment, emailConfirmed } })
   tx.log('create', 'users', user, { newValues: { request: 'заявка за достъп' } })
   return user
 }

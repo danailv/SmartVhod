@@ -6,19 +6,38 @@ import type { AppState } from '../types/entities'
 const SUPABASE_URL: string = import.meta.env.VITE_SUPABASE_URL ?? 'https://vnuhkaaqsjqrvfkjxixz.supabase.co'
 const SUPABASE_KEY: string = import.meta.env.VITE_SUPABASE_KEY ?? 'sb_publishable_OZFS_QV9WJcPUBFBaxXvJw_KFCyydmm'
 const EMAIL_OFF = 'Входът с имейл е изключен в настройките на Supabase.'
+/** The button stays hidden until Google is set up in Supabase (README, step 6) */
+export const GOOGLE_LOGIN = import.meta.env.VITE_GOOGLE_LOGIN === 'on'
+const GOOGLE_FAILED = 'Входът с Google не беше завършен. Опитайте отново.'
 const REFRESH_MS = 15_000
 
-const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storageKey: 'smartvhod-session' } })
+// Google sends people back with ?code=… or ?error=… in the address
+const returned = new URLSearchParams(window.location.search)
+/** Shown on the login page the next time it opens */
+let notice: string | undefined
+if (returned.has('error')) {
+  notice = returned.get('error') === 'access_denied' ? 'Входът с Google беше отказан.' : GOOGLE_FAILED
+  cleanAddress()
+}
 
-interface Loaded { version: number; userId: string; state: AppState }
+function cleanAddress() {
+  window.history.replaceState(null, '', window.location.pathname)
+}
+
+const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storageKey: 'smartvhod-session', flowType: 'pkce' } })
+
+interface Loaded { version: number; userId: string; state: AppState; login: { google: boolean; hasPassword: boolean } }
 export type Session =
   | { status: 'loading' }
-  | { status: 'signedOut' }
+  | { status: 'signedOut'; message?: string }
+  /** Signed in with Google for the first time. We still need to know who they are. */
+  | { status: 'newcomer'; name: string; email: string }
   | { status: 'error'; message: string }
   | ({ status: 'ready' } & Loaded)
 
 let session: Session = { status: 'loading' }
 let loginId: string | undefined
+let isStarted = false
 const listeners = new Set<() => void>()
 
 function publish(next: Session) {
@@ -46,7 +65,7 @@ export async function request<T = unknown>(body: ApiRequest): Promise<T> {
   const access = data.session
   if (!access) throw new RequestError(401, 'Влезте отново.')
   let response: Response
-  let result: Partial<Loaded> & { value?: T; error?: string; message?: string }
+  let result: Partial<Loaded> & { newcomer?: { name: string; email: string }; value?: T; error?: string; message?: string }
   try {
     response = await fetch(`${SUPABASE_URL}/functions/v1/api`, {
       method: 'POST',
@@ -62,8 +81,9 @@ export async function request<T = unknown>(body: ApiRequest): Promise<T> {
   if (!response.ok) throw new RequestError(response.status, result.error ?? 'Сървърът не успя да изпълни заявката.')
   // The user may have signed out, or a newer answer may have arrived first
   const isCurrent = access.user.id === loginId && (session.status !== 'ready' || (result.version ?? 0) >= session.version)
+  if (result.newcomer && isCurrent) publish({ status: 'newcomer', ...result.newcomer })
   if (result.state && result.userId && result.version !== undefined && isCurrent) {
-    publish({ status: 'ready', version: result.version, userId: result.userId, state: result.state })
+    publish({ status: 'ready', version: result.version, userId: result.userId, state: result.state, login: result.login ?? { google: false, hasPassword: true } })
   }
   return result.value as T
 }
@@ -80,7 +100,7 @@ export async function reload(signedIn = false) {
   }
 }
 
-let isSigningIn = false
+let isSigningIn = returned.has('code')
 
 /** Returns a message when it did not work */
 export async function signIn(email: string, password: string): Promise<string | undefined> {
@@ -93,6 +113,16 @@ export async function signIn(email: string, password: string): Promise<string | 
   if (error.status === 429) return 'Твърде много опити. Изчакайте малко и опитайте пак.'
   if (error.code === 'email_not_confirmed') return 'Имейлът не е потвърден. Обърнете се към администратора.'
   return 'Няма връзка със сървъра. Опитайте отново.'
+}
+
+/** Opens Google, which sends the person back here. Returns a message when it did not work. */
+export async function signInWithGoogle(): Promise<string | undefined> {
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    // On a shared computer Google would otherwise pick whoever signed in last
+    options: { redirectTo: window.location.origin + import.meta.env.BASE_URL, queryParams: { prompt: 'select_account' } },
+  })
+  return error ? GOOGLE_FAILED : undefined
 }
 
 export interface SignUp { name: string; phone?: string; role: 'owner' | 'resident'; apartment: string }
@@ -111,7 +141,7 @@ export async function signUp(email: string, password: string, details: SignUp): 
 }
 
 /** Supabase ends every login when the password changes, so this one is started again with the new password. */
-export async function changePassword(current: string, password: string) {
+export async function changePassword(current: string | undefined, password: string) {
   const { data } = await supabase.auth.getUser()
   await request({ action: 'changePassword', current, password })
   if (data.user?.email) await supabase.auth.signInWithPassword({ email: data.user.email, password })
@@ -123,14 +153,32 @@ export async function signOut() {
 
 supabase.auth.onAuthStateChange((_event, access) => {
   const next = access?.user.id
-  if (next === loginId && session.status !== 'loading') return
+  // Coming back from Google is reported twice, and one load is enough
+  if (isStarted && next === loginId) return
+  isStarted = true
   loginId = next
-  if (!next) return publish({ status: 'signedOut' })
+  if (!next) {
+    publish({ status: 'signedOut', message: notice })
+    notice = undefined
+    return
+  }
   const isNewLogin = isSigningIn
+  isSigningIn = false
   publish({ status: 'loading' })
   // Supabase must finish this callback before it can answer other calls
   setTimeout(() => void reload(isNewLogin))
 })
+
+/** The code in the address works once, and only in the browser that asked for it. */
+async function finishGoogle() {
+  const { data } = await supabase.auth.getSession()
+  if (window.location.search) cleanAddress()
+  if (data.session) return
+  isSigningIn = false
+  if (session.status === 'signedOut') publish({ status: 'signedOut', message: GOOGLE_FAILED })
+  else notice = GOOGLE_FAILED
+}
+if (returned.has('code')) void finishGoogle()
 
 /** Asks only for the version, and loads the data when someone has changed it. */
 async function refresh() {

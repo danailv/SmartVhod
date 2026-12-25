@@ -7,7 +7,7 @@ import { DetailList, PageHeader } from '../components/common/page'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Switch } from '../components/ui/switch'
-import { useData, useUser } from '../contexts/AuthContext'
+import { useAuth, useData, useUser } from '../contexts/AuthContext'
 import { ROLE } from '../lib/labels'
 import { run } from '../lib/run'
 import { useTheme } from '../lib/theme'
@@ -17,6 +17,7 @@ const schema = z.object({ name: text('Въведете име'), phone: optional
 
 export function Profile() {
   const { user, role } = useUser()
+  const { session } = useAuth()
   const { buildings } = useData()
   const { dark, setDark } = useTheme()
   const form = useForm({ resolver: zodResolver(schema), defaultValues: { name: user.name, phone: user.phone ?? '' } })
@@ -38,7 +39,7 @@ export function Profile() {
       </Card>
       <Card>
         <CardHeader><CardTitle>Парола</CardTitle></CardHeader>
-        <CardContent><PasswordForm /></CardContent>
+        <CardContent>{session.status === 'ready' && !session.login.hasPassword ? <p className="text-sm text-muted-foreground">Влизате с Google и не ви трябва парола за SmartVhod.</p> : <PasswordForm />}</CardContent>
       </Card>
       <Card>
         <CardHeader><CardTitle>Изглед</CardTitle></CardHeader>

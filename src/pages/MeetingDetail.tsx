@@ -175,7 +175,7 @@ export function MeetingDetail() {
   )
 }
 
-function AttendanceRow({ meeting, apartment, owner, editable }: { meeting: Meeting; apartment: { id: string; number: string; idealParts: number }; owner: string; editable: boolean }) {
+function AttendanceRow({ meeting, apartment, owner, editable }: { meeting: Meeting; apartment: { id: string; number: string; idealParts?: number }; owner: string; editable: boolean }) {
   const entry = meeting.attendance.find((a) => a.apartmentId === apartment.id)
   const [proxy, setProxy] = useState(entry?.proxyName ?? '')
   const save = (present: boolean) => run('setAttendance', [meeting.id, apartment.id, present, proxy])

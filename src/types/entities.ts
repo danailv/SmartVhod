@@ -30,7 +30,7 @@ export interface User extends Base {
   /** Set while the user still has the temporary password */
   mustChangePassword?: boolean
   /** Set while someone who signed up waits for the administrator. They see no data until then. */
-  request?: { role: 'owner' | 'resident'; apartment: string }
+  request?: { role: 'owner' | 'resident'; apartment: string; /** By Google */ emailConfirmed?: boolean }
 }
 
 export interface Building extends Base {
@@ -56,8 +56,8 @@ export interface Apartment extends Base {
   number: string
   floor: number
   area: number
-  /** Percent of the building's common parts, e.g. 3.3838 */
-  idealParts: number
+  /** Percent of the building's common parts, e.g. 3.3838. Empty until someone enters or calculates it. */
+  idealParts?: number
   roomCount: number
   type: ApartmentType
   status: ApartmentStatus

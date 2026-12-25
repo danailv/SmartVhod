@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { AlertTriangle, Banknote, DoorOpen, Pencil, Percent, Plus } from 'lucide-react'
 import { ApartmentTable } from '../components/common/apartment-table'
+import { IdealPartsButton, MissingIdealParts } from '../components/common/ideal-parts'
 import { DetailList, EmptyState, PageHeader, StatCard, StatusBadge, usePagination } from '../components/common/page'
 import { Button } from '../components/ui/button'
 import { Card, CardContent } from '../components/ui/card'
@@ -26,7 +27,8 @@ export function BuildingDetail() {
   const owners = data.owners.filter((o) => ownerIds.has(o.id))
   const accounts = data.cashAccounts.filter((a) => a.buildingId === id)
   const meetings = data.meetings.filter((m) => m.buildingId === id).sort((a, b) => b.scheduledAt.localeCompare(a.scheduledAt))
-  const idealParts = sum(apartments, (a) => a.idealParts)
+  const idealParts = sum(apartments, (a) => a.idealParts ?? 0)
+  const withoutParts = apartments.filter((a) => a.idealParts === undefined).length
   const partsAreOff = apartments.length > 0 && Math.abs(idealParts - 100) > 0.05
 
   return (
@@ -40,7 +42,7 @@ export function BuildingDetail() {
         <StatCard label="Апартаменти" value={apartments.length} icon={DoorOpen} />
         <StatCard label="Наличност" value={formatCurrency(sum(accounts, (a) => ledger.balanceByAccount.get(a.id) ?? 0))} icon={Banknote} />
         <StatCard label="Просрочени задължения" value={formatCurrency(sum(apartments, (a) => ledger.overdueByApartment.get(a.id) ?? 0))} icon={AlertTriangle} />
-        <StatCard label="Сбор на идеалните части" value={formatPercent(idealParts)} icon={Percent} tone={partsAreOff ? 'bad' : undefined} hint={partsAreOff ? 'Сборът трябва да е 100%. Проверете апартаментите.' : undefined} />
+        <StatCard label="Сбор на идеалните части" value={formatPercent(idealParts)} icon={Percent} tone={partsAreOff ? 'bad' : undefined} hint={withoutParts ? `Без идеални части: ${withoutParts} от ${apartments.length} апартамента` : partsAreOff ? 'Сборът трябва да е 100%. Проверете апартаментите.' : undefined} />
       </div>
 
       <Tabs defaultValue="apartments">
@@ -52,7 +54,11 @@ export function BuildingDetail() {
           <TabsTrigger value="info">Данни</TabsTrigger>
         </TabsList>
         <TabsContent value="apartments" className="space-y-3">
-          {canEdit('apartments') && <Button size="sm" asChild><Link to={`/apartments/new`}><Plus /> Нов апартамент</Link></Button>}
+          <MissingIdealParts />
+          <div className="flex flex-wrap gap-2">
+            {canEdit('apartments') && <Button size="sm" asChild><Link to={`/apartments/new`}><Plus /> Нов апартамент</Link></Button>}
+            <IdealPartsButton size="sm" />
+          </div>
           <Card><ApartmentTable rows={page.rows} empty="В сградата още няма апартаменти." />{page.pager}</Card>
         </TabsContent>
         <TabsContent value="owners">

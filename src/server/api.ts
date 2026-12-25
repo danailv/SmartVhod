@@ -14,6 +14,18 @@ export interface Changes {
   files: { id: string; content: string }[]
 }
 
+export interface Login {
+  id: string
+  email: string
+  /** What the login says about the person. They can change it, so it proves nothing. */
+  signUp?: unknown
+  /** Google confirmed that this email belongs to them */
+  google: boolean
+  hasPassword: boolean
+  /** How many ways of signing in Supabase has joined in this login */
+  ways: number
+}
+
 /** What the API needs from Supabase. Tests use one that keeps everything in memory. */
 export interface Backend {
   load(): Promise<Snapshot>
@@ -21,7 +33,7 @@ export interface Backend {
   commit(expected: number, changes: Changes): Promise<boolean>
   readFile(documentId: string): Promise<string | undefined>
   /** The login behind the access token */
-  identify(token: string): Promise<{ id: string; email: string; signUp?: unknown } | undefined>
+  identify(token: string): Promise<Login | undefined>
   countLogins(): Promise<number>
   createLogin(email: string, password: string): Promise<string>
   updateLogin(id: string, change: { email?: string; password?: string }): Promise<void>
@@ -43,6 +55,7 @@ const DATA_URL = /^data:[\w.+/-]{0,150}(;[\w.+-]{1,50}=[\w.+-]{1,50}){0,3}(;base
 const content = z.string().max(1_500_000).regex(DATA_URL)
 const request = z.discriminatedUnion('action', [
   z.object({ action: z.literal('load'), signedIn: z.boolean().optional() }),
+  z.object({ action: z.literal('requestAccess'), data: accessRequest }),
   z.object({ action: z.literal('call'), name: z.enum(Object.keys(OPERATIONS) as [OperationName, ...OperationName[]]), args: z.array(z.unknown()) }),
   z.object({ action: z.literal('uploadDocument'), data: documentInput, content }),
   z.object({ action: z.literal('readDocument'), id }),
@@ -51,7 +64,7 @@ const request = z.discriminatedUnion('action', [
   z.object({ action: z.literal('approveUser'), id, data: userInput }),
   z.object({ action: z.literal('rejectUser'), id }),
   z.object({ action: z.literal('resetPassword'), id, password }),
-  z.object({ action: z.literal('changePassword'), current: z.string().max(200), password }),
+  z.object({ action: z.literal('changePassword'), current: z.string().max(200).optional(), password }),
   z.object({ action: z.literal('exportData') }),
   z.object({ action: z.literal('replaceData'), state: z.unknown() }),
 ])
@@ -102,7 +115,18 @@ export async function handle(backend: Backend, token: string, body: unknown): Pr
   let snapshot = await backend.load()
   if (snapshot.state.users.length === 0) snapshot = await createFirstAdmin(backend, login)
 
-  if (!snapshot.state.users.some((u) => u.authId === login.id)) snapshot = await addRequest(backend, login, snapshot)
+  const known = snapshot.state.users.find((u) => u.authId === login.id)
+  if ((!known || known.request) && login.ways > 1) {
+    // Supabase joins logins with the same email. Someone else may have signed up with this address and a password,
+    // so before the approval only a login with one way in is trusted.
+    await removeLogin(backend, login, snapshot)
+    throw new ApiError(403, 'С този имейл вече имаше неодобрена заявка. Изтрихме я, за да е сигурно, че профилът е само ваш. Влезте отново с Google.')
+  }
+  if (!known) {
+    const details = accessRequest.safeParse(input.action === 'requestAccess' ? input.data : login.signUp)
+    if (details.success) snapshot = await addRequest(backend, login, details.data, snapshot)
+    else if (input.action === 'load') return { version: snapshot.version, newcomer: { email: login.email, name: googleName.parse(login.signUp).name } }
+  }
 
   const currentUser = (state: AppState): User => {
     const user = state.users.find((u) => u.authId === login.id)
@@ -140,12 +164,12 @@ export async function handle(backend: Backend, token: string, body: unknown): Pr
     const user = currentUser(snapshot.state)
     // Until the administrator approves and the temporary password is changed, the data stays closed
     const state = user.request || user.mustChangePassword ? { ...emptyState(), users: [user] } : scopeState(snapshot.state, user)
-    return { version: snapshot.version, userId: user.id, state, value }
+    return { version: snapshot.version, userId: user.id, state, value, login: { google: login.google, hasPassword: login.hasPassword } }
   }
 
   const user = currentUser(snapshot.state)
   if (user.request) {
-    if (input.action !== 'load') throw new ApiError(403, 'Заявката ви още не е одобрена.')
+    if (input.action !== 'load' && input.action !== 'requestAccess') throw new ApiError(403, 'Заявката ви още не е одобрена.')
     return reply()
   }
   if (user.mustChangePassword && input.action !== 'load' && input.action !== 'changePassword') throw new ApiError(403, 'Първо сменете временната си парола.')
@@ -153,6 +177,9 @@ export async function handle(backend: Backend, token: string, body: unknown): Pr
   switch (input.action) {
     case 'load':
       if (input.signedIn) await change((tx, me) => tx.log('login', 'session', me))
+      return reply()
+
+    case 'requestAccess':
       return reply()
 
     case 'call': {
@@ -264,8 +291,9 @@ export async function handle(backend: Backend, token: string, body: unknown): Pr
     }
 
     case 'changePassword':
-      if (!(await backend.checkPassword(login.email, input.current))) throw new ApiError(400, 'Сегашната парола е грешна.')
-      if (input.current === input.password) throw new ApiError(400, 'Новата парола трябва да е различна.')
+      // Google has already proved who they are, so they do not need the temporary password they were given
+      if (!(user.mustChangePassword && login.google) && !(await backend.checkPassword(login.email, input.current ?? ''))) throw new ApiError(400, 'Сегашната парола е грешна.')
+      if (input.current === undefined ? await backend.checkPassword(login.email, input.password) : input.current === input.password) throw new ApiError(400, 'Новата парола трябва да е различна.')
       await backend.updateLogin(login.id, { password: input.password })
       await change((tx, me) => {
         const changed = tx.update('users', me.id, { mustChangePassword: undefined })
@@ -320,14 +348,29 @@ async function createFirstAdmin(backend: Backend, login: { id: string; email: st
   return backend.load()
 }
 
-/** Someone who signed up on the site is put on the list for approval the first time they come in. */
-async function addRequest(backend: Backend, login: { id: string; email: string; signUp?: unknown }, snapshot: Snapshot): Promise<Snapshot> {
-  const details = accessRequest.safeParse(login.signUp)
-  if (!details.success) return snapshot
+const googleName = z.object({ name: z.string().trim().max(200).catch('') }).catch({ name: '' })
+
+/** Deletes a login that was never approved, together with its request. */
+async function removeLogin(backend: Backend, login: Login, snapshot: Snapshot) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const user = snapshot.state.users.find((u) => u.authId === login.id)
+    if (user && !user.request) throw new ApiError(409, 'Заявката току-що беше обработена. Опитайте отново.')
+    const next = user && applyOperation(snapshot.state, user, (tx) => {
+      tx.remove('users', user.id)
+      tx.log('delete', 'users', user, { oldValues: { request: 'заменена с вход през Google' } })
+    }).state
+    if (!next || await backend.commit(snapshot.version, difference(snapshot.state, next))) return backend.deleteLogin(login.id)
+    snapshot = await backend.load()
+  }
+  throw new ApiError(409, 'В момента много хора записват едновременно. Опитайте отново.')
+}
+
+/** Whoever signs up is put on the list for approval. */
+async function addRequest(backend: Backend, login: Login, details: z.output<typeof accessRequest>, snapshot: Snapshot): Promise<Snapshot> {
   for (let attempt = 0; attempt < 8; attempt++) {
     if (snapshot.state.users.some((u) => u.authId === login.id)) return snapshot
-    const actor = { id: login.id, name: details.data.name, role: details.data.role }
-    const next = applyOperation(snapshot.state, actor, (tx) => requestAccess(tx, { ...details.data, email: login.email, authId: login.id })).state
+    const actor = { id: login.id, name: details.name, role: details.role }
+    const next = applyOperation(snapshot.state, actor, (tx) => requestAccess(tx, { ...details, email: login.email, authId: login.id, emailConfirmed: login.google })).state
     if (await backend.commit(snapshot.version, difference(snapshot.state, next))) return { version: snapshot.version + 1, state: next }
     snapshot = await backend.load()
   }

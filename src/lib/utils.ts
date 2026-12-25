@@ -41,7 +41,8 @@ export const formatPeriod = (period: string) => format(periodFormat, `${period}-
 /** '2026-09' to 'сеп' (the built-in short form is only a number in Bulgarian) */
 export const formatMonth = (period: string) => format(monthFormat, `${period}-01`).slice(0, 3)
 
-export function formatPercent(value: number, digits = 2): string {
+export function formatPercent(value: number | undefined, digits = 2): string {
+  if (value === undefined) return '—'
   return `${value.toLocaleString('bg-BG', { minimumFractionDigits: 0, maximumFractionDigits: digits })}%`
 }
 

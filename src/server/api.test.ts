@@ -11,7 +11,7 @@ function memoryBackend() {
   let version = 0
   let state = emptyState()
   const files = new Map<string, string>()
-  const logins = new Map<string, { email: string; password: string; signUp?: unknown }>()
+  const logins = new Map<string, { email: string; password: string; signUp?: unknown; google?: boolean }>()
   const backend: Backend = {
     load: async () => ({ version, state: structuredClone(state) }),
     commit: async (expected, { upserts, removals, files: added }: Changes) => {
@@ -30,7 +30,12 @@ function memoryBackend() {
       return true
     },
     readFile: async (id) => files.get(id),
-    identify: async (token) => (logins.has(token) ? { id: token, email: logins.get(token)!.email, signUp: logins.get(token)!.signUp } : undefined),
+    identify: async (token) => {
+      const login = logins.get(token)
+      if (!login) return undefined
+      const google = login.google ?? false, hasPassword = login.password !== ''
+      return { id: token, email: login.email, signUp: login.signUp, google, hasPassword, ways: Number(google) + Number(hasPassword) }
+    },
     countLogins: async () => logins.size,
     createLogin: async (email, password) => {
       const id = `login-${logins.size + 1}`
@@ -76,7 +81,8 @@ describe('who gets in', () => {
   it('makes the only login the administrator, and nobody after that', async () => {
     expect((await view(token.system_admin)).users[0]).toMatchObject({ email: 'boss@example.bg', role: 'system_admin' })
     const stranger = await db.backend.createLogin('stranger@example.bg', 'x')
-    await expect(view(stranger)).rejects.toMatchObject({ status: 403 })
+    expect(await ask(stranger, { action: 'load' })).toEqual({ version: expect.any(Number), newcomer: { email: 'stranger@example.bg', name: '' } })
+    await expect(ask(stranger, { action: 'exportData' })).rejects.toMatchObject({ status: 403 })
     await expect(view('nobody')).rejects.toMatchObject({ status: 401 })
   })
 
@@ -120,7 +126,56 @@ describe('who gets in', () => {
     expect(db.state().users.some((u) => u.name === 'Някой')).toBe(false)
 
     const cheat = signUp('cheat', { name: 'Хитрец', role: 'system_admin', apartment: '1' })
-    await expect(view(cheat)).rejects.toMatchObject({ status: 403 })
+    expect(await ask(cheat, { action: 'load' })).not.toHaveProperty('state')
+    await expect(call(cheat, 'saveProfile', { name: 'Х' })).rejects.toMatchObject({ status: 403 })
+  })
+
+  describe('with Google', () => {
+    const google = (id: string, login = {}) => { db.logins.set(id, { email: `${id}@example.bg`, password: '', google: true, signUp: { name: 'Иван Google', picture: 'x' }, ...login }); return id }
+    const details = { name: 'Иван', role: 'owner' as const, apartment: '5' }
+
+    it('asks a new person who they are, and then waits for the approval like everyone else', async () => {
+      const ivan = google('ivan')
+      expect(await ask(ivan, { action: 'load', signedIn: true })).toEqual({ version: expect.any(Number), newcomer: { email: 'ivan@example.bg', name: 'Иван Google' } })
+      expect(db.state().users.some((u) => u.authId === ivan)).toBe(false)
+      const { state, userId } = await ask(ivan, { action: 'requestAccess', data: { ...details, isActive: true, emailConfirmed: false } as typeof details })
+      expect(state.users[0]).toMatchObject({ isActive: false, request: { role: 'owner', apartment: '5', emailConfirmed: true } })
+      expect(state.apartments).toHaveLength(0)
+      await ask(ivan, { action: 'requestAccess', data: details })
+      expect(db.state().users.filter((u) => u.request)).toHaveLength(1)
+      await expect(ask(ivan, { action: 'exportData' })).rejects.toMatchObject({ status: 403 })
+      await ask(token.system_admin, { action: 'approveUser', id: userId, data: { name: 'Иван', email: 'ivan@example.bg', role: 'owner', ownerId: 'own-2' } })
+      expect((await view(ivan)).apartments.length).toBeGreaterThan(0)
+    })
+
+    it('marks an email that nobody confirmed', async () => {
+      db.logins.set('petar', { email: 'petar@example.bg', password: 'x', signUp: { ...details, emailConfirmed: true } })
+      expect((await view('petar')).users[0]!.request!.emailConfirmed).toBe(false)
+    })
+
+    it('does not leave a way in for whoever registered the same email first', async () => {
+      // With a request, and with a login that never opened the site
+      for (const signUp of [details, undefined]) {
+        db.logins.set('joined', { email: 'victim@example.bg', password: 'of-the-attacker', signUp })
+        await ask('joined', { action: 'load' })
+        db.logins.get('joined')!.google = true
+        await expect(view('joined')).rejects.toMatchObject({ status: 403 })
+        expect(db.logins.has('joined')).toBe(false)
+        expect(db.state().users.some((u) => u.email === 'victim@example.bg')).toBe(false)
+      }
+    })
+
+    it('opens the existing account, and replaces a temporary password without asking for it', async () => {
+      db.logins.get(token.owner)!.google = true
+      expect((await view(token.owner)).apartments.length).toBeGreaterThan(0)
+      await expect(ask(token.owner, { action: 'changePassword', password: 'new-pass-1' })).rejects.toMatchObject({ status: 400 })
+      const id = db.state().users.find((u) => u.authId === token.owner)!.id
+      await ask(token.system_admin, { action: 'resetPassword', id, password: 'temporary2' })
+      expect((await view(token.owner)).apartments).toHaveLength(0)
+      await expect(ask(token.owner, { action: 'changePassword', password: 'temporary2' })).rejects.toMatchObject({ status: 400 })
+      await ask(token.owner, { action: 'changePassword', password: 'new-pass-1' })
+      expect((await view(token.owner)).apartments.length).toBeGreaterThan(0)
+    })
   })
 
   it('keeps the data closed until the temporary password is changed', async () => {
@@ -217,6 +272,15 @@ describe('what each person can change', () => {
     await call(token.property_manager, 'saveOwner', { ...owner, address: undefined }, [], 'own-12')
     expect(db.state().owners.find((o) => o.id === 'own-12')!.address).toBeUndefined()
     expect([id, createdAt, updatedAt]).toHaveLength(3)
+  })
+
+  it('saves an apartment without ideal parts and calculates them for editors only', async () => {
+    const { id, createdAt: _c, updatedAt: _u, idealParts: _i, ...apartment } = db.state().apartments[0]!
+    await call(token.property_manager, 'saveApartment', apartment, [], id)
+    expect(db.state().apartments.find((a) => a.id === id)!.idealParts).toBeUndefined()
+    await expect(call(token.owner, 'fillIdealParts', 'bld-1', true)).rejects.toThrow()
+    await call(token.property_manager, 'fillIdealParts', 'bld-1', true)
+    expect(db.state().apartments.reduce((total, a) => total + a.idealParts!, 0)).toBeCloseTo(100, 6)
   })
 
   it('allows one building with any number of apartments', async () => {

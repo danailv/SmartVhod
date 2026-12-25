@@ -1,10 +1,10 @@
 import { Link } from 'react-router-dom'
-import { AlertTriangle, Banknote, Calendar, CreditCard, MessageSquareWarning, Percent, PiggyBank, Plus, TrendingDown, TrendingUp, Wallet } from 'lucide-react'
+import { AlertTriangle, Banknote, Calendar, CalendarCheck, CreditCard, MessageSquareWarning, Percent, PiggyBank, Plus, TrendingDown, TrendingUp, Wallet } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { EmptyState, PageHeader, StatCard, StatusBadge } from '../components/common/page'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
-import { useData, useUser } from '../contexts/AuthContext'
+import { useData, useUser, useWaitingFees } from '../contexts/AuthContext'
 import { EXPENSE_STATUS, MEETING_STATUS } from '../lib/labels'
 import { cashFlow, itemDue } from '../lib/selectors'
 import { currentPeriod, endOfPeriod, formatCurrency, formatDate, formatDateTime, formatMonth, formatPercent, formatPeriod, lastPeriods, sum } from '../lib/utils'
@@ -13,6 +13,7 @@ export function Dashboard() {
   const data = useData()
   const { user, canEdit, canView } = useUser()
   const { ledger } = data
+  const waitingFees = useWaitingFees()
 
   const accountsTotal = (types: string[]) => sum(data.cashAccounts.filter((a) => types.includes(a.type)), (a) => ledger.balanceByAccount.get(a.id) ?? 0)
   const cash = accountsTotal(['cash'])
@@ -51,6 +52,16 @@ export function Dashboard() {
           </>
         )}
       />
+
+      {waitingFees.length > 0 && (
+        <Card><CardContent className="flex flex-col gap-3 pt-4 text-sm sm:flex-row sm:items-center sm:justify-between sm:pt-6">
+          <p className="flex items-start gap-3">
+            <CalendarCheck className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+            <span><span className="font-medium">Таксите за {formatPeriod(period)} чакат начисляване</span><span className="block text-muted-foreground">{waitingFees.map((f) => f.feeType.name).join(', ')}: общо {formatCurrency(sum(waitingFees, (f) => f.total))}</span></span>
+          </p>
+          <Button className="shrink-0" asChild><Link to="/assessments/month">Прегледай и начисли</Link></Button>
+        </CardContent></Card>
+      )}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
         <StatCard label="Обща наличност" value={formatCurrency(cash + bank + funds)} icon={Banknote} to="/accounts" />

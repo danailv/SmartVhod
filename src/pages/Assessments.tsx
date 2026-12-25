@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Plus } from 'lucide-react'
+import { CalendarCheck, Plus } from 'lucide-react'
 import { BuildingFilter, FilterSelect } from '../components/common/filters'
 import { EmptyState, PageHeader, StatusBadge, Toolbar, usePagination } from '../components/common/page'
 import { Button } from '../components/ui/button'
@@ -28,7 +28,12 @@ export function Assessments() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Начисления" actions={canEdit('assessments') && <Button asChild><Link to="/assessments/new"><Plus /> Ново начисление</Link></Button>} />
+      <PageHeader title="Начисления" actions={canEdit('assessments') && (
+        <>
+          <Button variant="outline" asChild><Link to="/assessments/new"><Plus /> Ново начисление</Link></Button>
+          <Button asChild><Link to="/assessments/month"><CalendarCheck /> Такси за месеца</Link></Button>
+        </>
+      )} />
       <Toolbar>
         <BuildingFilter value={building} onChange={setBuilding} />
         <FilterSelect label="Такса" all="Всички такси" options={data.feeTypes.map((f) => ({ value: f.id, label: f.name }))} value={fee} onChange={setFee} />

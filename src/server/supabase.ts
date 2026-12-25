@@ -37,8 +37,15 @@ export function supabaseBackend(url: string, key: string): Backend {
       const response = await send('GET', '/auth/v1/user', undefined, { Authorization: `Bearer ${token}` })
       if (response.status === 401 || response.status === 403) return undefined
       if (!response.ok) throw new SupabaseError(`identify: ${response.status} ${await response.text()}`)
-      const { id, email, user_metadata: signUp } = await response.json()
-      return id && email ? { id, email, signUp } : undefined
+      const { id, email, user_metadata: signUp, identities } = await response.json()
+      if (!id || !email) return undefined
+      const ways = (identities ?? []) as { provider: string; identity_data?: { email?: string; email_verified?: boolean } }[]
+      return {
+        id, email, signUp, ways: ways.length,
+        // The email of a login can be changed later, so it must be the one that Google confirmed
+        google: ways.some((w) => w.provider === 'google' && w.identity_data?.email_verified === true && w.identity_data.email?.toLowerCase() === email.toLowerCase()),
+        hasPassword: ways.some((w) => w.provider === 'email'),
+      }
     },
     countLogins: async () => (await call('GET', '/auth/v1/admin/users?page=1&per_page=2')).users.length,
     createLogin: async (email, password) => (await loginChange('POST', '/auth/v1/admin/users', { email, password, email_confirm: true })).id,
