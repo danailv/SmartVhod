@@ -2,7 +2,7 @@ import { createContext, useContext, useMemo, useSyncExternalStore, type ReactNod
 import type { AppState, User } from '../types/entities'
 import { canEdit, canView, type Section } from '../lib/permissions'
 import { monthlyFees } from '../lib/operations'
-import { getLedger, type Ledger } from '../lib/selectors'
+import { getLedger, newFees, type Ledger } from '../lib/selectors'
 import { currentPeriod } from '../lib/utils'
 import { getSession, subscribe, type Session } from '../lib/session'
 
@@ -51,6 +51,12 @@ export function useWaitingFees() {
   const building = data.buildings[0]
   if (!building || !canEdit('assessments')) return []
   return monthlyFees(data, building.id, currentPeriod()).filter((fee) => (!fee.problem || fee.isAutomatic) && !fee.wasCancelled)
+}
+
+/** Fees that were sent to the signed-in owner since they last looked */
+export function useNewFees() {
+  const data = useData()
+  return newFees(data, data.ledger, useUser().user)
 }
 
 /** Everything the signed-in user may see, plus the calculated balances. */

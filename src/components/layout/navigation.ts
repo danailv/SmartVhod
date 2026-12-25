@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
 import {
-  BarChart3, Bell, Building2, Calendar, CreditCard, DoorOpen, FileText, FolderOpen, Home, KeyRound, LayoutDashboard, MessageSquareWarning,
+  BarChart3, Bell, Building2, Calendar, CreditCard, DoorOpen, FolderOpen, Home, KeyRound, LayoutDashboard, MessageSquareWarning,
   PiggyBank, Receipt, Settings, Shield, UserCog, Users, Vote, Wallet,
 } from 'lucide-react'
 import type { Section } from '../../lib/permissions'
@@ -35,8 +35,7 @@ export const NAVIGATION: { title: string; items: NavItem[] }[] = [
     title: 'Финанси',
     items: [
       { section: 'finances', label: 'Финанси на сградата', path: '/finances', icon: BarChart3 },
-      { section: 'fees', label: 'Такси и правила', path: '/fees', icon: FileText },
-      { section: 'assessments', label: 'Начисления', path: '/assessments', icon: Receipt },
+      { section: 'fees', label: 'Такси', path: '/fees', icon: Receipt },
       { section: 'payments', label: 'Плащания', path: '/payments', icon: CreditCard },
       { section: 'expenses', label: 'Разходи', path: '/expenses', icon: Wallet },
       { section: 'accounts', label: 'Каси и сметки', path: '/accounts', icon: Wallet },

@@ -29,7 +29,7 @@ export function ApartmentDetail() {
   const { ledger } = data
 
   const remove = async () => {
-    const answer = await confirm({ title: `Изтриване на ап. ${apartment.number}?`, description: 'Апартамент с начисления или плащания не може да бъде изтрит.', confirmLabel: 'Изтрий', destructive: true })
+    const answer = await confirm({ title: `Изтриване на ап. ${apartment.number}?`, description: 'Апартамент с такси или плащания не може да бъде изтрит.', confirmLabel: 'Изтрий', destructive: true })
     if (answer !== undefined && (await run('deleteApartment', [id], 'Апартаментът е изтрит')).ok) navigate('/apartments')
   }
 
@@ -54,7 +54,7 @@ export function ApartmentDetail() {
       <Tabs defaultValue="finance">
         <TabsList><TabsTrigger value="finance">Финанси</TabsTrigger><TabsTrigger value="people">Собственици и живущи</TabsTrigger><TabsTrigger value="info">Данни</TabsTrigger></TabsList>
         <TabsContent value="finance" className="space-y-6">
-          <Card><CardHeader><CardTitle>Начисления</CardTitle></CardHeader><ChargesTable apartmentIds={[id]} /></Card>
+          <Card><CardHeader><CardTitle>Такси</CardTitle></CardHeader><ChargesTable apartmentIds={[id]} /></Card>
           <Card><CardHeader><CardTitle>Плащания</CardTitle></CardHeader><PaymentsTable payments={data.payments.filter((p) => p.apartmentId === id)} hideApartment /></Card>
         </TabsContent>
         <TabsContent value="people" className="space-y-6">

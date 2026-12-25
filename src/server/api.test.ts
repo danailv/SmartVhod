@@ -319,10 +319,14 @@ describe('automatic fees', () => {
   afterEach(() => { vi.useRealTimers() })
 
   it('are switched on by a manager and then charged once, whoever comes first', async () => {
-    const { id, createdAt: _c, updatedAt: _u, ...rule } = db.state().feeRules[0]!
-    const own = (period?: string) => db.state().assessments.filter((a) => a.feeTypeId === rule.feeTypeId && (!period || a.period === period))
-    await expect(call(token.cashier, 'saveFeeRule', rule, id, true)).rejects.toMatchObject({ status: 403 })
-    await call(token.property_manager, 'saveFeeRule', rule, id, true)
+    const { id, createdAt: _c, updatedAt: _u, buildingId: _b, isActive: _a, feeTypeId, ...price } = db.state().feeRules[0]!
+    const fee = { ...price, name: 'Поддръжка', category: 'monthly', repeat: 'monthly' }
+    const own = (period?: string) => db.state().assessments.filter((a) => a.feeTypeId === feeTypeId && (!period || a.period === period))
+    for (const who of [token.cashier, token.owner]) await expect(call(who, 'saveFee', fee, feeTypeId)).rejects.toMatchObject({ status: 403 })
+    // Whether something is sent now depends on the sample data, and the server accepts only the right answer
+    const sending = own(new Date().toISOString().slice(0, 7)).length ? undefined : { dueDate: '2031-01-31', total: 50000 }
+    await call(token.property_manager, 'saveFee', fee, feeTypeId, sending)
+    expect(db.state().feeRules.filter((r) => r.feeTypeId === feeTypeId)).toMatchObject([{ id }])
     const count = own().length
     const [year, month] = db.state().feeRules[0]!.nextPeriod!.split('-').map(Number)
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(Date.UTC(year!, month! - 1, 2)) })
@@ -330,6 +334,13 @@ describe('automatic fees', () => {
     expect(own()).toHaveLength(count + 1)
     expect(own(db.state().assessments.at(-1)!.period)).toHaveLength(1)
     expect(db.state().auditLogs.filter((l) => l.userId === 'system' && l.entityType === 'assessments')).toHaveLength(1)
+  })
+
+  it('are marked as seen by the owner alone, for the owner alone', async () => {
+    await expect(call(token.cashier, 'markFeesSeen')).rejects.toMatchObject({ status: 403 })
+    await expect(call(token.resident, 'markFeesSeen')).rejects.toMatchObject({ status: 403 })
+    await call(token.owner, 'markFeesSeen')
+    expect(db.state().users.filter((u) => u.feesSeenAt).map((u) => u.role)).toEqual(['owner'])
   })
 })
 

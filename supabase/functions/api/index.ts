@@ -242,7 +242,7 @@ function saveApartment(tx, data, owners, id) {
 	if (tx.state.apartments.some((a) => a.buildingId === data.buildingId && a.number === data.number && a.id !== id)) throw new Error(`В тази сграда вече има апартамент ${data.number}.`);
 	if (new Set(owners.map((o) => o.ownerId)).size !== owners.length) throw new Error("Един собственик е добавен два пъти.");
 	const before = id ? tx.get("apartments", id) : void 0;
-	if (before && before.buildingId !== data.buildingId && tx.state.assessmentItems.some((i) => i.apartmentId === id)) throw new Error("Апартамент с начисления не може да бъде преместен в друга сграда.");
+	if (before && before.buildingId !== data.buildingId && tx.state.assessmentItems.some((i) => i.apartmentId === id)) throw new Error("Апартамент с такси не може да бъде преместен в друга сграда.");
 	const apartment = id ? tx.update("apartments", id, data) : tx.insert("apartments", data);
 	const current = currentOwnerships(tx.state, apartment.id);
 	for (const ownership of current) if (!owners.some((o) => o.ownerId === ownership.ownerId)) tx.update("ownerships", ownership.id, { endDate: today() });
@@ -376,20 +376,6 @@ function deleteResident(tx, id) {
 		name: `${resident.firstName} ${resident.lastName}`
 	});
 }
-function saveFeeType(tx, data, id) {
-	if (tx.state.feeTypes.some((f) => f.code.toLowerCase() === data.code.toLowerCase() && f.id !== id)) throw new Error(`Вече има такса с код ${data.code}.`);
-	const before = id ? tx.get("feeTypes", id) : void 0;
-	const feeType = id ? tx.update("feeTypes", id, data) : tx.insert("feeTypes", data);
-	tx.log(before ? "update" : "create", "feeTypes", feeType, before && changes(before, feeType));
-	return feeType;
-}
-function deleteFeeType(tx, id) {
-	const feeType = tx.get("feeTypes", id);
-	if (tx.state.assessments.some((a) => a.feeTypeId === id)) throw new Error("По тази такса има начисления. Направете я неактивна, вместо да я изтривате.");
-	for (const rule of tx.state.feeRules.filter((r) => r.feeTypeId === id)) tx.remove("feeRules", rule.id);
-	tx.remove("feeTypes", id);
-	tx.log("delete", "feeTypes", feeType);
-}
 function calculateFee(method, rates, apartment, persons) {
 	const parts = {
 		fixed: rates.fixedAmount,
@@ -401,55 +387,110 @@ function calculateFee(method, rates, apartment, persons) {
 }
 /** Extraordinary fees and interest are charged once, all others every month */
 const isOneOff = (feeType) => feeType.category === "extraordinary" || feeType.category === "penalty";
-const wasCharged = (state, buildingId, feeTypeId, period) => state.assessments.some((a) => a.buildingId === buildingId && a.feeTypeId === feeTypeId && a.period === period);
-/** The first month that an automatic rule charges: this one, unless someone already charged it or took it back */
-function firstCharge(state, buildingId, feeType) {
-	if (!wasCharged(state, buildingId, feeType.id, currentPeriod())) return currentPeriod();
-	return isOneOff(feeType) ? void 0 : nextPeriod(currentPeriod());
+const feeRule = (state, feeTypeId) => state.feeRules.find((r) => r.feeTypeId === feeTypeId);
+const isFeeActive = (feeType, rule) => feeType.isActive && rule?.isActive !== false;
+/** The month a fee is first sent for when it is saved like this. Never one that was already sent, or taken back. */
+function firstSending(state, repeat, feeTypeId) {
+	if (repeat === "manual") return void 0;
+	const sent = feeTypeId ? state.assessments.filter((a) => a.feeTypeId === feeTypeId) : [];
+	if (repeat === "once") return sent.length ? void 0 : currentPeriod();
+	return feeTypeId && feeRule(state, feeTypeId)?.nextPeriod || (sent.some((a) => a.period === currentPeriod()) ? nextPeriod(currentPeriod()) : currentPeriod());
 }
-/** @param automatic charge it now and then every month, without anyone having to do it */
-function saveFeeRule(tx, data, id, automatic = false) {
-	if (tx.state.feeRules.some((r) => r.buildingId === data.buildingId && r.feeTypeId === data.feeTypeId && r.id !== id)) throw new Error("За тази сграда и такса вече има правило. Редактирайте него.");
-	if (calculateFee(data.calculationMethod, data, {
+/**
+* Saves a fee with its price and sends it when it is due.
+* @param sending what the person saw and confirmed. Left out when nothing is sent now.
+*/
+function saveFee(tx, { name, description, category, repeat, ...price }, id, sending) {
+	const building = tx.state.buildings[0];
+	if (!building) throw new Error("Първо въведете сградата.");
+	const before = id ? tx.get("feeTypes", id) : void 0;
+	const oldRule = id ? feeRule(tx.state, id) : void 0;
+	if (name !== before?.name && tx.state.feeTypes.some((f) => f.id !== id && f.name.toLowerCase() === name.toLowerCase())) throw new Error(`Вече има такса „${name}“.`);
+	if (price.calculationMethod === "split") requirePositive(price.split?.total ?? 0);
+	else if (calculateFee(price.calculationMethod, price, {
 		idealParts: 1,
 		area: 1,
 		dogs: 1
-	}, 1) <= 0) throw new Error("Въведете сума за избрания метод.");
-	const before = id ? tx.get("feeRules", id) : void 0;
-	const isSame = before?.buildingId === data.buildingId && before.feeTypeId === data.feeTypeId;
-	const start = automatic && data.isActive ? isSame && before.nextPeriod || firstCharge(tx.state, data.buildingId, tx.get("feeTypes", data.feeTypeId)) : void 0;
+	}, 1) <= 0) throw new Error("Въведете сума.");
+	if (repeat === "once" !== isOneOff({ category })) category = repeat === "once" ? "extraordinary" : "monthly";
+	const start = firstSending(tx.state, repeat, id);
+	const type = {
+		name,
+		description,
+		category,
+		defaultCalculationMethod: price.calculationMethod,
+		isActive: before ? isFeeActive(before, oldRule) : true
+	};
+	const feeType = before ? tx.update("feeTypes", before.id, type) : tx.insert("feeTypes", {
+		...type,
+		code: nextNumber(tx.state.feeTypes.map((f) => ({ number: f.code })), "ТАКСА")
+	});
 	const row = {
-		...data,
+		...price,
+		buildingId: building.id,
+		feeTypeId: feeType.id,
+		isActive: true,
 		nextPeriod: start
 	};
-	const rule = id ? tx.update("feeRules", id, row) : tx.insert("feeRules", row);
-	tx.log(before ? "update" : "create", "feeRules", {
-		id: rule.id,
-		name: tx.get("feeTypes", rule.feeTypeId).name,
-		buildingId: rule.buildingId
-	}, before && changes(before, rule));
-	addAutomaticCharges(tx);
-	return rule;
+	const rule = oldRule ? tx.update("feeRules", oldRule.id, row) : tx.insert("feeRules", row);
+	tx.log(before ? "update" : "create", "feeTypes", {
+		id: feeType.id,
+		name,
+		buildingId: building.id
+	}, before && changes({
+		...oldRule,
+		...before
+	}, {
+		...rule,
+		...feeType
+	}));
+	const count = tx.state.assessments.length;
+	addAutomaticCharges(tx, sending?.dueDate);
+	const sent = tx.state.assessments.slice(count).find((a) => a.feeTypeId === feeType.id);
+	if ((sent ? totalOf(tx, sent.id) : 0) !== (sending?.total ?? 0)) throw amountsChanged(name);
+	return feeType;
 }
+/** A stopped fee is not sent. When it starts again, the months in between are not sent later. */
+function setFeeActive(tx, id, isActive) {
+	const before = tx.get("feeTypes", id);
+	const feeType = tx.update("feeTypes", id, { isActive });
+	const rule = feeRule(tx.state, id);
+	if (rule && isActive) tx.update("feeRules", rule.id, { isActive: true });
+	tx.log("update", "feeTypes", feeType, changes(before, feeType));
+}
+function deleteFee(tx, id) {
+	const feeType = tx.get("feeTypes", id);
+	if (tx.state.assessments.some((a) => a.feeTypeId === id)) throw new Error("Тази такса вече е изпращана. Спрете я, вместо да я изтривате.");
+	for (const rule of tx.state.feeRules.filter((r) => r.feeTypeId === id)) tx.remove("feeRules", rule.id);
+	tx.remove("feeTypes", id);
+	tx.log("delete", "feeTypes", feeType);
+}
+/** The owner has looked at the fees, so they are no longer new */
+function markFeesSeen(tx) {
+	tx.update("users", tx.actor.id, { feesSeenAt: (/* @__PURE__ */ new Date()).toISOString() });
+}
+const totalOf = (tx, assessmentId) => sum(tx.state.assessmentItems.filter((i) => i.assessmentId === assessmentId), (i) => i.amount);
+const amountsChanged = (name) => /* @__PURE__ */ new Error(`Сумите за „${name}“ се промениха междувременно. Прегледайте ги и опитайте отново.`);
 const hasChargesDue = (state) => state.feeRules.some((r) => r.nextPeriod !== void 0 && r.nextPeriod <= currentPeriod());
 /**
 * Charges the automatic fees up to this month, also for months when nobody opened the app.
 * Like the monthly expenses it runs before every request, so it must not fail. A fee that cannot be calculated
-* is not tried again for that month: it waits in "Такси за месеца" until someone has completed the data.
+* is not tried again for that month: it waits until someone has completed the data and sends it.
+* @param dueDate the end of this month if left out
 */
-function addAutomaticCharges(tx) {
+function addAutomaticCharges(tx, dueDate = endOfPeriod(currentPeriod())) {
 	for (const { id, buildingId, feeTypeId, nextPeriod: start } of tx.state.feeRules) {
 		if (!start || start > currentPeriod()) continue;
 		const feeType = tx.find("feeTypes", feeTypeId);
 		const once = !!feeType && isOneOff(feeType);
 		let period = start;
 		for (; period <= currentPeriod(); period = nextPeriod(period)) {
-			if (feeType?.isActive && !wasCharged(tx.state, buildingId, feeTypeId, period)) try {
+			if (feeType?.isActive && !tx.state.assessments.some((a) => a.feeTypeId === feeTypeId && a.period === period)) try {
 				generateAssessment(tx, {
 					buildingId,
 					feeTypeId,
 					period,
-					dueDate: endOfPeriod(currentPeriod())
+					dueDate
 				});
 			} catch {}
 			if (once) break;
@@ -457,18 +498,10 @@ function addAutomaticCharges(tx) {
 		tx.update("feeRules", id, { nextPeriod: once ? void 0 : period });
 	}
 }
-function deleteFeeRule(tx, id) {
-	const rule = tx.get("feeRules", id);
-	tx.remove("feeRules", id);
-	tx.log("delete", "feeRules", {
-		id,
-		name: tx.get("feeTypes", rule.feeTypeId).name,
-		buildingId: rule.buildingId
-	});
-}
 function describeRates(method, rates) {
+	if (method === "split") return rates.split ? describeSplit(rates.split) : "";
 	const parts = {
-		fixed: `${formatCurrency(rates.fixedAmount)} на обект`,
+		fixed: `${formatCurrency(rates.fixedAmount)} на апартамент`,
 		per_person: [(rates.amountPerPerson || !rates.amountPerDog) && `${formatCurrency(rates.amountPerPerson)} на живущ`, rates.amountPerDog && `${formatCurrency(rates.amountPerDog)} на куче`].filter(Boolean).join(" + "),
 		ideal_parts: `${formatCurrency(rates.amountPerIdealPart)} на 1% идеални части`,
 		area: `${formatCurrency(rates.amountPerSqm)} на кв.м`
@@ -481,6 +514,7 @@ function describeRates(method, rates) {
 		rates.amountPerSqm && parts.area
 	].filter(Boolean).join(" + ");
 }
+const describeSplit = ({ total, by }) => `${formatCurrency(total)}, разпределени ${DISTRIBUTION_TEXT[by]}`;
 const DISTRIBUTION_TEXT = {
 	equal: "поравно",
 	ideal_parts: "според идеалните части",
@@ -494,20 +528,28 @@ function calculateAssessment(state, input) {
 	const persons = (a) => peopleCount(state, a);
 	let amounts;
 	let formula;
-	if (input.split) {
-		requirePositive(input.split.total);
-		const by = input.split.by;
+	const rule = input.split ? void 0 : state.feeRules.find((r) => r.buildingId === input.buildingId && r.feeTypeId === input.feeTypeId && r.isActive);
+	if (!input.split && !rule) throw new Error("Таксата още няма цена.");
+	const split = input.split ?? (rule?.calculationMethod === "split" ? rule.split : void 0);
+	if (split || !rule || rule.calculationMethod === "split") {
+		const { total, by } = split ?? {
+			total: 0,
+			by: "equal"
+		};
+		requirePositive(total);
 		if (by === "ideal_parts") requireIdealParts(apartments);
 		const weights = apartments.map((a) => by === "equal" ? 1 : by === "ideal_parts" ? partsOf(a) : by === "area" ? a.area : persons(a));
 		if (sum(weights, (w) => w) <= 0) throw new Error("Няма данни, по които сумата да бъде разпределена.");
-		amounts = splitAmount(input.split.total, weights);
-		formula = `${formatCurrency(input.split.total)}, разпределени ${DISTRIBUTION_TEXT[by]}`;
+		amounts = splitAmount(total, weights);
+		formula = describeSplit({
+			total,
+			by
+		});
 	} else {
-		const rule = state.feeRules.find((r) => r.buildingId === input.buildingId && r.feeTypeId === input.feeTypeId && r.isActive);
-		if (!rule) throw new Error("Няма активно правило за тази такса в сградата. Добавете го в „Такси и правила“ или разпределете обща сума.");
-		if (rule.calculationMethod === "ideal_parts" || rule.calculationMethod === "hybrid" && rule.amountPerIdealPart > 0) requireIdealParts(apartments);
-		amounts = apartments.map((a) => calculateFee(rule.calculationMethod, rule, a, persons(a)));
-		formula = describeRates(rule.calculationMethod, rule);
+		const method = rule.calculationMethod;
+		if (method === "ideal_parts" || method === "hybrid" && rule.amountPerIdealPart > 0) requireIdealParts(apartments);
+		amounts = apartments.map((a) => calculateFee(method, rule, a, persons(a)));
+		formula = describeRates(method, rule);
 	}
 	const items = apartments.map((apartment, i) => ({
 		apartment,
@@ -519,11 +561,13 @@ function calculateAssessment(state, input) {
 		items
 	};
 }
-function generateAssessment(tx, input) {
+/** @param confirmed the total the person saw. If it is different by now, nothing is sent. */
+function generateAssessment(tx, input, confirmed) {
 	const { buildingId, feeTypeId, period, dueDate } = input;
 	const feeType = tx.get("feeTypes", feeTypeId);
-	if (tx.state.assessments.some((a) => a.buildingId === buildingId && a.feeTypeId === feeTypeId && a.period === period && a.status !== "cancelled")) throw new Error(`„${feeType.name}“ вече е начислена за ${formatPeriod(period)}`);
+	if (tx.state.assessments.some((a) => a.buildingId === buildingId && a.feeTypeId === feeTypeId && a.period === period && a.status !== "cancelled")) throw new Error(`„${feeType.name}“ вече е изпратена за ${formatPeriod(period)}`);
 	const { formula, items } = calculateAssessment(tx.state, input);
+	if (confirmed !== void 0 && sum(items, (i) => i.amount) !== confirmed) throw amountsChanged(feeType.name);
 	const assessment = tx.insert("assessments", {
 		buildingId,
 		feeTypeId,
@@ -552,20 +596,17 @@ function generateAssessment(tx, input) {
 /** Charges several fees for one month. Either all of them are charged or none. */
 function generateMonth(tx, { buildingId, period, dueDate, fees }) {
 	if (fees.length === 0) throw new Error("Изберете поне една такса.");
-	for (const { feeTypeId, total } of fees) {
-		const { id } = generateAssessment(tx, {
-			buildingId,
-			feeTypeId,
-			period,
-			dueDate
-		});
-		if (sum(tx.state.assessmentItems.filter((i) => i.assessmentId === id), (i) => i.amount) !== total) throw new Error(`Сумите за „${tx.get("feeTypes", feeTypeId).name}“ се промениха междувременно. Прегледайте ги и опитайте отново.`);
-	}
+	for (const { feeTypeId, total } of fees) generateAssessment(tx, {
+		buildingId,
+		feeTypeId,
+		period,
+		dueDate
+	}, total);
 }
 /** Takes the charges back. What was already paid for them becomes credit. */
 function cancelAssessment(tx, id, reason) {
 	const assessment = tx.get("assessments", id);
-	if (assessment.status === "cancelled") throw new Error("Начислението вече е анулирано.");
+	if (assessment.status === "cancelled") throw new Error("Таксата вече е анулирана.");
 	if (!reason.trim()) throw new Error("Въведете причина.");
 	const itemIds = new Set(tx.state.assessmentItems.filter((i) => i.assessmentId === id).map((i) => i.id));
 	const affected = /* @__PURE__ */ new Set();
@@ -1476,17 +1517,18 @@ const FEE_CATEGORY = {
 	other: "Друга"
 };
 const CALCULATION = {
-	fixed: "Фиксирана сума",
 	per_person: "На живущ",
+	fixed: "Еднакво за всеки апартамент",
 	ideal_parts: "По идеални части",
 	area: "По площ",
+	split: "Обща сума, разделена между всички",
 	hybrid: "Комбинирано"
 };
 const DISTRIBUTION = {
-	ideal_parts: "По идеални части",
+	per_person: "По брой живущи",
 	equal: "Поравно",
-	area: "По площ",
-	per_person: "По брой живущи"
+	ideal_parts: "По идеални части",
+	area: "По площ"
 };
 const PAYMENT_METHOD = {
 	cash: "В брой",
@@ -1940,19 +1982,21 @@ const resident = object({
 	emergencyContact: optional(line),
 	emergencyPhone: optional(line)
 });
-const feeType = object({
-	code: required,
+const split = z.object({
+	total: cents,
+	by: keysOf(DISTRIBUTION)
+});
+const fee = object({
 	name: required,
 	description: optional(line),
 	category: keysOf(FEE_CATEGORY),
-	defaultCalculationMethod: keysOf(CALCULATION),
-	isActive: flag
-});
-const feeRule = object({
-	buildingId: id$1,
-	feeTypeId: id$1,
+	repeat: z.enum([
+		"monthly",
+		"once",
+		"manual"
+	]),
 	calculationMethod: keysOf(CALCULATION),
-	isActive: flag,
+	split: optional(split),
 	fixedAmount: cents,
 	amountPerPerson: cents,
 	amountPerDog: optional(cents),
@@ -1974,10 +2018,7 @@ const assessment = object({
 	feeTypeId: id$1,
 	period,
 	dueDate: day,
-	split: optional(z.object({
-		total: cents,
-		by: keysOf(DISTRIBUTION)
-	}))
+	split: optional(split)
 });
 const payment = object({
 	apartmentId: id$1,
@@ -2168,33 +2209,36 @@ const OPERATIONS = {
 		args: z.tuple([id$1]),
 		run: deleteResident
 	}),
-	saveFeeType: entry({
-		allowed: editor("fees"),
-		args: z.tuple([feeType, optional(id$1)]),
-		run: saveFeeType
-	}),
-	deleteFeeType: entry({
-		allowed: editor("fees"),
-		args: z.tuple([id$1]),
-		run: deleteFeeType
-	}),
-	saveFeeRule: entry({
+	saveFee: entry({
 		allowed: editor("fees"),
 		args: z.tuple([
-			feeRule,
+			fee,
 			optional(id$1),
-			optional(flag)
+			optional(z.object({
+				dueDate: day,
+				total: cents
+			}))
 		]),
-		run: saveFeeRule
+		run: saveFee
 	}),
-	deleteFeeRule: entry({
+	setFeeActive: entry({
+		allowed: editor("fees"),
+		args: z.tuple([id$1, flag]),
+		run: setFeeActive
+	}),
+	deleteFee: entry({
 		allowed: editor("fees"),
 		args: z.tuple([id$1]),
-		run: deleteFeeRule
+		run: deleteFee
+	}),
+	markFeesSeen: entry({
+		allowed: viewer("myFees"),
+		args: z.tuple([]),
+		run: markFeesSeen
 	}),
 	generateAssessment: entry({
 		allowed: editor("assessments"),
-		args: z.tuple([assessment]),
+		args: z.tuple([assessment, optional(cents)]),
 		run: generateAssessment
 	}),
 	generateMonth: entry({

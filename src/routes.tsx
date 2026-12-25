@@ -23,10 +23,9 @@ const Residents = page(() => import('./pages/Residents'), 'Residents')
 const ResidentForm = page(() => import('./pages/ResidentForm'), 'ResidentForm')
 const Fees = page(() => import('./pages/Fees'), 'Fees')
 const FeeForm = page(() => import('./pages/FeeForm'), 'FeeForm')
-const Assessments = page(() => import('./pages/Assessments'), 'Assessments')
 const AssessmentDetail = page(() => import('./pages/AssessmentDetail'), 'AssessmentDetail')
-const MonthForm = page(() => import('./pages/MonthForm'), 'MonthForm')
-const AssessmentForm = page(() => import('./pages/AssessmentForm'), 'AssessmentForm')
+const FeeDetail = page(() => import('./pages/FeeDetail'), 'FeeDetail')
+const FeeSend = page(() => import('./pages/FeeSend'), 'FeeSend')
 const Payments = page(() => import('./pages/Payments'), 'Payments')
 const PaymentDetail = page(() => import('./pages/PaymentDetail'), 'PaymentDetail')
 const PaymentForm = page(() => import('./pages/PaymentForm'), 'PaymentForm')
@@ -140,11 +139,12 @@ const router = createHashRouter([
 
       view('fees', 'fees', <Fees />),
       edit('fees/new', 'fees', <FeeForm />),
+      view('fees/:id', 'fees', <FeeDetail />),
       edit('fees/:id/edit', 'fees', <FeeForm />),
-      view('assessments', 'assessments', <Assessments />),
-      edit('assessments/new', 'assessments', <AssessmentForm />),
-      edit('assessments/month', 'assessments', <MonthForm />),
-      view('assessments/:id', 'assessments', <AssessmentDetail />),
+      edit('fees/:id/send', 'assessments', <FeeSend />),
+      view('fees/sent/:id', 'assessments', <AssessmentDetail />),
+      // The old address, for saved links
+      { path: 'assessments/*', element: <Navigate to="/fees" replace /> },
       view('payments', 'payments', <Payments />),
       edit('payments/new', 'payments', <PaymentForm />),
       view('payments/:id', 'payments', <PaymentDetail />),

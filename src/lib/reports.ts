@@ -83,8 +83,8 @@ export function collectionReport(input: ReportInput): Report {
   const rate = (p: number, c: number) => (c ? formatPercent((p / c) * 100, 1) : '—')
   return {
     title: 'Събираемост по такси',
-    note: 'Начисленията за избраните месеци и колко от тях е платено досега.',
-    header: ['Такса', 'Начислено', 'Платено', 'Остава', 'Събираемост'],
+    note: 'Изпратените такси за избраните месеци и колко от тях е платено досега.',
+    header: ['Такса', 'Общо', 'Платено', 'Остава', 'Събираемост'],
     rows: rows.map((r) => [r.name, r.charged, r.paid, r.charged - r.paid, rate(r.paid, r.charged)]),
     total: ['Общо', charged, paid, charged - paid, rate(paid, charged)],
   }

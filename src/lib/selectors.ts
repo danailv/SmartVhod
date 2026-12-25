@@ -87,6 +87,16 @@ export function assessmentTotals(state: AppState, ledger: Ledger, assessment: As
   return { items, amount, paid, due: assessment.status === 'cancelled' ? 0 : amount - paid, state: chargeState(assessment, amount, paid) }
 }
 
+/** Unpaid fees that the owner has not looked at yet */
+export function newFees(state: AppState, ledger: Ledger, user: User): { item: AssessmentItem; assessment: Assessment }[] {
+  if (user.role !== 'owner') return []
+  const assessments = new Map(state.assessments.filter((a) => a.status === 'published' && a.createdAt > (user.feesSeenAt ?? '')).map((a) => [a.id, a]))
+  return state.assessmentItems.flatMap((item) => {
+    const assessment = assessments.get(item.assessmentId)
+    return assessment && itemDue(ledger, item) > 0 ? [{ item, assessment }] : []
+  })
+}
+
 /** Real income and expenses. Transfers between accounts do not count, and reversals are subtracted. */
 export function cashFlow(transactions: Transaction[], from = '', to = '9999') {
   let income = 0

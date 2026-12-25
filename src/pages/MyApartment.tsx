@@ -1,18 +1,19 @@
 import { Link } from 'react-router-dom'
-import { Bell, Home, MessageSquareWarning, Vote } from 'lucide-react'
+import { Bell, Home, Receipt, MessageSquareWarning, Vote } from 'lucide-react'
 import { Balance } from '../components/common/apartment-table'
 import { DetailList, EmptyState, PageHeader } from '../components/common/page'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
-import { useData, useUser } from '../contexts/AuthContext'
+import { useData, useNewFees, useUser } from '../contexts/AuthContext'
 import { APARTMENT_TYPE, RESIDENCY } from '../lib/labels'
 import { apartmentBalance, apartmentResidents, peopleCount } from '../lib/selectors'
-import { byNumber, formatDate, formatPercent } from '../lib/utils'
+import { byNumber, formatCurrency, formatDate, formatPercent, formatPeriod } from '../lib/utils'
 
 export function MyApartment() {
   const data = useData()
   const { user, canView } = useUser()
   const showMoney = canView('myFees')
+  const newFees = useNewFees()
   const announcements = [...data.announcements].sort((a, b) => Number(b.isPinned) - Number(a.isPinned) || b.publishAt.localeCompare(a.publishAt)).slice(0, 4)
 
   return (
@@ -21,6 +22,20 @@ export function MyApartment() {
         {canView('voting') && <Button variant="outline" asChild><Link to="/voting"><Vote /> Гласувания</Link></Button>}
         <Button asChild><Link to="/complaints/new"><MessageSquareWarning /> Подай сигнал</Link></Button>
       </>} />
+      {newFees.length > 0 && (
+        <Card><CardContent className="flex flex-col gap-3 pt-4 text-sm sm:flex-row sm:items-center sm:justify-between sm:pt-6">
+          <div className="flex items-start gap-3">
+            <Receipt className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+            <div>
+              <p className="font-medium">{newFees.length === 1 ? 'Имате нова такса' : `Имате нови такси: ${newFees.length}`}</p>
+              <ul className="text-muted-foreground">{newFees.slice(0, 5).map(({ item, assessment }) => (
+                <li key={item.id}>{data.feeTypes.find((f) => f.id === assessment.feeTypeId)?.name}{data.apartments.length > 1 && `, ап. ${data.apartments.find((a) => a.id === item.apartmentId)?.number}`}, {formatPeriod(assessment.period)}: {formatCurrency(item.amount)}</li>
+              ))}</ul>
+            </div>
+          </div>
+          <Button className="shrink-0" asChild><Link to="/my-fees">Виж задълженията</Link></Button>
+        </CardContent></Card>
+      )}
       {data.apartments.length === 0 && <Card><EmptyState icon={Home} title="Към профила ви още няма свързан имот. Обърнете се към домоуправителя." /></Card>}
       {[...data.apartments].sort(byNumber).map((a) => {
         const building = data.buildings.find((b) => b.id === a.buildingId)
