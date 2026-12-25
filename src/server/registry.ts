@@ -92,6 +92,8 @@ export const documentInput = object({
   fileSize: z.number().int().min(0).max(1024 * 1024),
 })
 export const userInput = object({ name: required, email: z.string().trim().toLowerCase().pipe(z.email()), phone: optional(line), role: keysOf(ROLE), ownerId: optional(id), residentId: optional(id) })
+/** The apartment and the share of someone who becomes an owner with the approval */
+export const newOwner = z.object({ apartmentId: id, share })
 /** What someone fills in when signing up. Supabase keeps it with the login, so it is checked like any other input. */
 export const accessRequest = object({ name: required, phone: optional(line), role: z.enum(['owner', 'resident']), apartment: line.trim().min(1) })
 export const password = z.string().min(8, 'Паролата трябва да е поне 8 знака.').max(72, 'Паролата е твърде дълга.')

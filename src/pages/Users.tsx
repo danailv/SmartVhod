@@ -5,7 +5,7 @@ import { KeyRound, Pencil, Plus } from 'lucide-react'
 import { z } from 'zod'
 import { useConfirm } from '../components/common/confirm'
 import { FilterSelect } from '../components/common/filters'
-import { FormDialog, FormInput, FormSelect } from '../components/common/form'
+import { FormDialog, FormGrid, FormInput, FormSelect } from '../components/common/form'
 import { EmptyState, PageHeader, SearchInput, Toolbar } from '../components/common/page'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
@@ -13,11 +13,12 @@ import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
 import { useData, useUser } from '../contexts/AuthContext'
 import { ROLE, optionsOf } from '../lib/labels'
+import { sharesAfter, suggestedShare } from '../lib/operations'
 import { attempt, run } from '../lib/run'
 import { request } from '../lib/session'
 import { currentOwnerships, ownerName } from '../lib/selectors'
-import { formatDate, matches } from '../lib/utils'
-import { email, newPassword, optionalChoice, optionalPhone, text } from '../lib/validation'
+import { byNumber, formatDate, formatPercent, matches } from '../lib/utils'
+import { email, newPassword, number, optionalChoice, optionalPhone, text } from '../lib/validation'
 import type { User } from '../types/entities'
 
 export function Users() {
@@ -100,6 +101,10 @@ export function Users() {
   )
 }
 
+/** Stands for an owner who is created together with the approval */
+const NEW_OWNER = 'new'
+const shareField = number(0.01, 100)
+
 const schema = z.object({
   name: text('Въведете име'),
   email,
@@ -107,12 +112,19 @@ const schema = z.object({
   role: z.enum(['system_admin', 'property_manager', 'cashier', 'board_member', 'owner', 'resident', 'auditor']),
   ownerId: optionalChoice,
   residentId: optionalChoice,
+  apartmentId: z.string(),
+  share: z.unknown(),
   isNew: z.boolean(),
   password: z.string(),
 }).superRefine((v, context) => {
   if (v.isNew && !newPassword.safeParse(v.password).success) context.addIssue({ code: 'custom', path: ['password'], message: 'Между 8 и 72 знака' })
   if (v.role === 'owner' && !v.ownerId) context.addIssue({ code: 'custom', path: ['ownerId'], message: 'Изберете собственик' })
   if (v.role === 'resident' && !v.residentId) context.addIssue({ code: 'custom', path: ['residentId'], message: 'Изберете живущ' })
+  if (v.role === 'owner' && v.ownerId === NEW_OWNER) {
+    if (!/\S\s+\S/.test(v.name)) context.addIssue({ code: 'custom', path: ['name'], message: 'Въведете име и фамилия' })
+    if (!v.apartmentId) context.addIssue({ code: 'custom', path: ['apartmentId'], message: 'Изберете апартамент' })
+    if (!shareField.safeParse(v.share).success) context.addIssue({ code: 'custom', path: ['share'], message: 'Процент до 100' })
+  }
 })
 
 function UserDialog({ user, onClose }: { user?: User; onClose: () => void }) {
@@ -123,18 +135,23 @@ function UserDialog({ user, onClose }: { user?: User; onClose: () => void }) {
   const apartment = data.apartments.find((a) => a.number.toLowerCase() === user?.request?.apartment.toLowerCase())
   const inApartment = apartment && { owners: currentOwnerships(data, apartment.id).map((o) => o.ownerId), residents: residents.filter((r) => r.apartmentId === apartment.id && !r.moveOutDate).map((r) => r.id) }
   const only = (ids?: string[]) => (ids?.length === 1 ? ids[0]! : '')
+  // Only someone with the same name is suggested, because whoever is chosen here shares all their data
+  const sameName = inApartment?.owners.find((id) => ownerName(owners.find((o) => o.id === id)).toLowerCase() === user?.name.trim().toLowerCase())
+  const shareIn = (apartmentId: string) => String(suggestedShare(currentOwnerships(data, apartmentId)))
   const { user: me } = useUser()
   const form = useForm({
     resolver: zodResolver(schema),
-    defaultValues: { name: user?.name ?? '', email: user?.email ?? '', phone: user?.phone ?? '', role: user?.role ?? 'owner', ownerId: user?.ownerId ?? only(inApartment?.owners), residentId: user?.residentId ?? only(inApartment?.residents), isNew: !user, password: user ? '' : temporaryPassword() },
+    defaultValues: { name: user?.name ?? '', email: user?.email ?? '', phone: user?.phone ?? '', role: user?.role ?? 'owner', ownerId: user?.ownerId ?? sameName ?? '', residentId: user?.residentId ?? only(inApartment?.residents), apartmentId: apartment?.id ?? '', share: (apartment ? shareIn(apartment.id) : '') as unknown, isNew: !user, password: user ? '' : temporaryPassword() },
   })
-  const role = useWatch({ control: form.control, name: 'role' })
+  const [role, ownerId, apartmentId, share, name] = useWatch({ control: form.control, name: ['role', 'ownerId', 'apartmentId', 'share', 'name'] })
+  const isNewOwner = isRequest && role === 'owner' && ownerId === NEW_OWNER
   return (
     <FormDialog form={form} title={isRequest ? 'Одобряване на заявка' : user ? 'Редакция на потребител' : 'Нов потребител'} submitLabel={isRequest ? 'Одобри' : undefined} description={isRequest ? `Заявен достъп: ${ROLE[user.role].toLowerCase()}, ап. ${user.request?.apartment}. Проверете с кого го свързвате, защото ще види неговите данни.` : user ? undefined : 'Предайте на човека имейла и временната парола. При първото влизане ще избере своя.'} onClose={onClose}
       onSubmit={async (values) => {
-        const { password, isNew: _isNew, ...rest } = values
-        const data = { ...rest, ownerId: values.role === 'owner' ? values.ownerId : undefined, residentId: values.role === 'resident' ? values.residentId : undefined }
-        const save = () => request(isRequest ? { action: 'approveUser', id: user.id, data } : user ? { action: 'updateUser', id: user.id, data } : { action: 'createUser', data, password })
+        const { password, isNew: _isNew, apartmentId, share, ...rest } = values
+        const newOwner = isNewOwner ? { apartmentId, share: shareField.parse(share) } : undefined
+        const data = { ...rest, ownerId: values.role === 'owner' && !newOwner ? values.ownerId : undefined, residentId: values.role === 'resident' ? values.residentId : undefined }
+        const save = () => request(isRequest ? { action: 'approveUser', id: user.id, data, newOwner } : user ? { action: 'updateUser', id: user.id, data } : { action: 'createUser', data, password })
         if ((await attempt(save, isRequest ? 'Потребителят е одобрен' : user ? 'Потребителят е записан' : 'Потребителят е добавен')).ok) onClose()
       }}>
       <FormInput name="name" label="Име" />
@@ -142,9 +159,37 @@ function UserDialog({ user, onClose }: { user?: User; onClose: () => void }) {
       <FormInput name="phone" label="Телефон (по избор)" type="tel" />
       <FormSelect name="role" label="Роля" options={optionsOf(ROLE)} disabled={user?.id === me.id} hint={user?.id === me.id ? 'Не можете да смените собствената си роля.' : undefined} />
       {!user && <FormInput name="password" label="Временна парола" autoComplete="off" />}
-      {role === 'owner' && <FormSelect name="ownerId" label="Собственик" hint="Достъпът следва имотите на този собственик. Ако липсва в списъка, първо го добавете в „Собственици“." options={owners.map((o) => ({ value: o.id, label: ownerName(o) }))} />}
+      {role === 'owner' && (
+        <FormSelect name="ownerId" label="Собственик"
+          hint={isNewOwner ? undefined : isRequest ? 'Човекът ще вижда имотите и данните на този собственик. Ако още не е в списъка, изберете „Нов собственик“.' : 'Достъпът следва имотите на този собственик. Ако липсва в списъка, първо го добавете в „Собственици“.'}
+          options={[...(isRequest ? [{ value: NEW_OWNER, label: `Нов собственик: ${name}` }] : []), ...owners.map((o) => ({ value: o.id, label: ownerName(o) }))]} />
+      )}
+      {isNewOwner && <>
+        <FormGrid>
+          <FormSelect name="apartmentId" label="Апартамент" options={[...data.apartments].sort(byNumber).map((a) => ({ value: a.id, label: a.number }))} onChange={(id) => form.setValue('share', shareIn(id))} />
+          <FormInput name="share" label="Дял (%)" type="number" step="0.01" min={0} max={100} />
+        </FormGrid>
+        {apartmentId && shareField.safeParse(share).success && <NewShares apartmentId={apartmentId} name={name} share={Number(share)} />}
+      </>}
       {role === 'resident' && <FormSelect name="residentId" label="Живущ" hint="Достъпът следва апартамента на този човек. Ако липсва в списъка, първо го добавете в „Живущи“." options={residents.map((r) => ({ value: r.id, label: `${r.firstName} ${r.lastName}` }))} />}
     </FormDialog>
+  )
+}
+
+/** Who will own how much of the apartment after the approval */
+function NewShares({ apartmentId, name, share }: { apartmentId: string; name: string; share: number }) {
+  const data = useData()
+  const rows = sharesAfter(currentOwnerships(data, apartmentId), share)
+  return (
+    <div className="rounded-md border p-3 text-sm">
+      <p className="mb-1 font-medium">Дялове след одобрението</p>
+      <ul className="space-y-1">
+        {rows.map(({ ownership, share: next }) => (
+          <li key={ownership.id} className="flex justify-between gap-4"><span>{ownerName(data.owners.find((o) => o.id === ownership.ownerId))}</span><span className="tabular-nums">{next !== ownership.share && <span className="text-muted-foreground">{formatPercent(ownership.share)} → </span>}{formatPercent(next)}</span></li>
+        ))}
+        <li className="flex justify-between gap-4"><span>{name}</span><span className="tabular-nums">{formatPercent(share)}</span></li>
+      </ul>
+    </div>
   )
 }
 

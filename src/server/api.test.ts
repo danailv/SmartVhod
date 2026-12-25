@@ -130,6 +130,33 @@ describe('who gets in', () => {
     await expect(call(cheat, 'saveProfile', { name: 'Х' })).rejects.toMatchObject({ status: 403 })
   })
 
+  it('makes the person an owner with the approval, and the others make room', async () => {
+    const own = (id: string) => db.state().ownerships.filter((o) => o.apartmentId === id && !o.endDate)
+    const apartment = db.state().apartments.find((a) => own(a.id).length === 1 && own(a.id)[0]!.share === 100)!
+    const old = own(apartment.id)[0]!
+    const join = async (login: string, name: string, share: number) => {
+      db.logins.set(login, { email: `${login}@example.bg`, password: 'x', signUp: { name, role: 'owner', apartment: apartment.number } })
+      const { userId } = await ask(login, { action: 'load' })
+      return () => ask(token.system_admin, { action: 'approveUser', id: userId, data: { name, email: `${login}@example.bg`, role: 'owner' }, newOwner: { apartmentId: apartment.id, share } })
+    }
+    await (await join('danail', 'Данаил Вълчев', 50))()
+    expect(own(apartment.id).map((o) => o.share)).toEqual([50, 50])
+    expect(own(apartment.id)[0]!.ownerId).toBe(old.ownerId)
+    expect((await view('danail')).apartments.map((a) => a.id)).toEqual([apartment.id])
+    expect(db.state().owners.at(-1)).toMatchObject({ firstName: 'Данаил', lastName: 'Вълчев', email: 'danail@example.bg' })
+    expect(db.state().auditLogs.find((l) => l.entityId === apartment.id && String(l.newValues?.owners).includes('Данаил Вълчев 50%'))).toBeTruthy()
+
+    await (await join('third', 'Трети Човек', 33.33))()
+    expect(own(apartment.id).map((o) => o.share).sort()).toEqual([33.33, 33.33, 33.34])
+
+    // Nothing is left behind when it does not work out
+    const owners = db.state().owners.length
+    await expect((await join('all', 'Взема Всичко', 100))()).rejects.toThrow('трябва да остане дял')
+    await expect((await join('single', 'Само', 10))()).rejects.toThrow('име и фамилия')
+    expect(db.state().owners).toHaveLength(owners)
+    expect(db.state().users.filter((u) => u.request)).toHaveLength(2)
+  })
+
   describe('with Google', () => {
     const google = (id: string, login = {}) => { db.logins.set(id, { email: `${id}@example.bg`, password: '', google: true, signUp: { name: 'Иван Google', picture: 'x' }, ...login }); return id }
     const details = { name: 'Иван', role: 'owner' as const, apartment: '5' }

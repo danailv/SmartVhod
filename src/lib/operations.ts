@@ -202,6 +202,39 @@ export function saveOwner(tx: Tx, data: NewRow<'owners'>, ownerships: OwnershipI
   return owner
 }
 
+/** The share a new owner gets unless someone decides otherwise: what is still free, or as much as everyone else */
+export function suggestedShare(current: Pick<Ownership, 'share'>[]): number {
+  const free = Math.round((100 - sum(current, (o) => o.share)) * 100) / 100
+  // Less than 1% is only left over from rounding
+  return free >= 1 ? free : Math.floor(10_000 / (current.length + 1)) / 100
+}
+
+/** What the current owners keep when someone new gets a share. They give up only what is missing, each in proportion to their own. */
+export function sharesAfter<T extends Pick<Ownership, 'share'>>(current: T[], share: number): { ownership: T; share: number }[] {
+  const total = sum(current, (o) => o.share)
+  if (total + share <= 100) return current.map((ownership) => ({ ownership, share: ownership.share }))
+  const parts = splitAmount(Math.round((100 - share) * 100), current.map((o) => o.share))
+  return current.map((ownership, i) => ({ ownership, share: parts[i]! / 100 }))
+}
+
+/** Registers a new owner and makes room for their share of the apartment */
+function addOwner(tx: Tx, person: { name: string; email: string; phone?: string }, apartmentId: string, share: number) {
+  const apartment = tx.get('apartments', apartmentId)
+  const names = person.name.trim().split(/\s+/)
+  if (names.length < 2) throw new Error('Въведете име и фамилия на собственика.')
+  const kept = sharesAfter(currentOwnerships(tx.state, apartmentId), share)
+  if (share <= 0 || share > 100 || kept.some((k) => k.share <= 0)) throw new Error('За всеки собственик трябва да остане дял.')
+  const describe = () => currentOwnerships(tx.state, apartmentId).map((o) => `${ownerName(tx.find('owners', o.ownerId))} ${formatPercent(o.share)}`).join(', ')
+
+  const before = describe()
+  const owner = saveOwner(tx, { firstName: names.slice(0, -1).join(' '), lastName: names.at(-1)!, email: person.email, phone: person.phone ?? '', isCompany: false }, [])
+  for (const { ownership, share: next } of kept) if (next !== ownership.share) tx.update('ownerships', ownership.id, { share: next })
+  tx.insert('ownerships', { ownerId: owner.id, apartmentId, share, startDate: today(), acquisitionType: 'purchase' })
+  checkShares(tx, apartmentId)
+  tx.log('update', 'apartments', { id: apartmentId, name: apartmentName(apartment), buildingId: apartment.buildingId }, { oldValues: { owners: before || null }, newValues: { owners: describe() } })
+  return owner
+}
+
 export function deleteOwner(tx: Tx, id: string) {
   const owner = tx.get('owners', id)
   if (tx.state.ownerships.some((o) => o.ownerId === id)) {
@@ -1038,10 +1071,13 @@ export function requestAccess(tx: Tx, data: { name: string; email: string; phone
   return user
 }
 
-export function approveUser(tx: Tx, id: string, data: NewRow<'users'>) {
+/** `newOwner` registers the person as an owner of the apartment, for when they are not in the list yet */
+export function approveUser(tx: Tx, id: string, data: NewRow<'users'>, newOwner?: { apartmentId: string; share: number }) {
   if (!tx.get('users', id).request) throw new Error('Заявката вече е обработена.')
+  if (newOwner && data.role !== 'owner') throw new Error('Само собственик може да получи дял от апартамент.')
   tx.update('users', id, { request: undefined })
-  return saveUser(tx, { ...data, isActive: true }, id)
+  const ownerId = newOwner ? addOwner(tx, data, newOwner.apartmentId, newOwner.share).id : data.ownerId
+  return saveUser(tx, { ...data, ownerId, isActive: true }, id)
 }
 
 export function rejectUser(tx: Tx, id: string) {

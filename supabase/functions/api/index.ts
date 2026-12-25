@@ -349,6 +349,53 @@ function saveOwner(tx, data, ownerships, id) {
 	}, before && changes(before, owner));
 	return owner;
 }
+/** What the current owners keep when someone new gets a share. They give up only what is missing, each in proportion to their own. */
+function sharesAfter(current, share) {
+	if (sum(current, (o) => o.share) + share <= 100) return current.map((ownership) => ({
+		ownership,
+		share: ownership.share
+	}));
+	const parts = splitAmount(Math.round((100 - share) * 100), current.map((o) => o.share));
+	return current.map((ownership, i) => ({
+		ownership,
+		share: parts[i] / 100
+	}));
+}
+/** Registers a new owner and makes room for their share of the apartment */
+function addOwner(tx, person, apartmentId, share) {
+	const apartment = tx.get("apartments", apartmentId);
+	const names = person.name.trim().split(/\s+/);
+	if (names.length < 2) throw new Error("Въведете име и фамилия на собственика.");
+	const kept = sharesAfter(currentOwnerships(tx.state, apartmentId), share);
+	if (share <= 0 || share > 100 || kept.some((k) => k.share <= 0)) throw new Error("За всеки собственик трябва да остане дял.");
+	const describe = () => currentOwnerships(tx.state, apartmentId).map((o) => `${ownerName(tx.find("owners", o.ownerId))} ${formatPercent(o.share)}`).join(", ");
+	const before = describe();
+	const owner = saveOwner(tx, {
+		firstName: names.slice(0, -1).join(" "),
+		lastName: names.at(-1),
+		email: person.email,
+		phone: person.phone ?? "",
+		isCompany: false
+	}, []);
+	for (const { ownership, share: next } of kept) if (next !== ownership.share) tx.update("ownerships", ownership.id, { share: next });
+	tx.insert("ownerships", {
+		ownerId: owner.id,
+		apartmentId,
+		share,
+		startDate: today(),
+		acquisitionType: "purchase"
+	});
+	checkShares(tx, apartmentId);
+	tx.log("update", "apartments", {
+		id: apartmentId,
+		name: apartmentName(apartment),
+		buildingId: apartment.buildingId
+	}, {
+		oldValues: { owners: before || null },
+		newValues: { owners: describe() }
+	});
+	return owner;
+}
 function deleteOwner(tx, id) {
 	const owner = tx.get("owners", id);
 	if (tx.state.ownerships.some((o) => o.ownerId === id)) throw new Error("Собственикът е свързан с имоти. Историята на собствеността се пази и той не може да бъде изтрит.");
@@ -1287,11 +1334,15 @@ function requestAccess(tx, data) {
 	tx.log("create", "users", user, { newValues: { request: "заявка за достъп" } });
 	return user;
 }
-function approveUser(tx, id, data) {
+/** `newOwner` registers the person as an owner of the apartment, for when they are not in the list yet */
+function approveUser(tx, id, data, newOwner) {
 	if (!tx.get("users", id).request) throw new Error("Заявката вече е обработена.");
+	if (newOwner && data.role !== "owner") throw new Error("Само собственик може да получи дял от апартамент.");
 	tx.update("users", id, { request: void 0 });
+	const ownerId = newOwner ? addOwner(tx, data, newOwner.apartmentId, newOwner.share).id : data.ownerId;
 	return saveUser(tx, {
 		...data,
+		ownerId,
 		isActive: true
 	}, id);
 }
@@ -2525,6 +2576,11 @@ const userInput = object({
 	ownerId: optional(id$1),
 	residentId: optional(id$1)
 });
+/** The apartment and the share of someone who becomes an owner with the approval */
+const newOwner = z.object({
+	apartmentId: id$1,
+	share
+});
 /** What someone fills in when signing up. Supabase keeps it with the login, so it is checked like any other input. */
 const accessRequest = object({
 	name: required,
@@ -2904,7 +2960,8 @@ const request = z.discriminatedUnion("action", [
 	z.object({
 		action: z.literal("approveUser"),
 		id,
-		data: userInput
+		data: userInput,
+		newOwner: newOwner.optional()
 	}),
 	z.object({
 		action: z.literal("rejectUser"),
@@ -3149,7 +3206,7 @@ async function handle(backend, token, body) {
 					email,
 					buildingIds: tx.state.buildings.map((b) => b.id),
 					isActive: true
-				});
+				}, input.newOwner);
 			}));
 		case "rejectUser": {
 			requireAdmin();
