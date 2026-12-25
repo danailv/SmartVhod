@@ -1,9 +1,11 @@
+import { useEffect } from 'react'
 import { AlertTriangle, PiggyBank, Wallet } from 'lucide-react'
 import { ChargesTable } from '../components/common/finance-tables'
 import { PageHeader, StatCard } from '../components/common/page'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs'
-import { useData } from '../contexts/AuthContext'
+import { useData, useNewFees } from '../contexts/AuthContext'
+import { run } from '../lib/run'
 import { formatCurrency, sum } from '../lib/utils'
 
 export function MyFees() {
@@ -11,6 +13,9 @@ export function MyFees() {
   const ids = apartments.map((a) => a.id)
   const total = (map: Map<string, number>) => sum(ids, (id) => map.get(id) ?? 0)
   const overdue = total(ledger.overdueByApartment)
+  const hasNew = useNewFees().length > 0
+  // Whoever opens this page has seen them
+  useEffect(() => { if (hasNew) void run('markFeesSeen', []) }, [hasNew])
   const banks = cashAccounts.filter((a) => a.type === 'bank' && a.isActive && a.iban)
 
   return (

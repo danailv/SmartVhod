@@ -26,12 +26,12 @@ export function AssessmentDetail() {
     })
     .sort((a, b) => byNumber(a.apartment, b.apartment))
   const page = usePagination(rows)
-  if (!assessment || !totals) return <NotFoundCard back="/assessments" title="Начислението не е намерено" />
-  const name = data.feeTypes.find((f) => f.id === assessment.feeTypeId)?.name ?? 'Начисление'
+  if (!assessment || !totals) return <NotFoundCard back="/fees" title="Таксата не е намерена" />
+  const name = data.feeTypes.find((f) => f.id === assessment.feeTypeId)?.name ?? 'Такса'
 
   const cancel = async () => {
-    const reason = await confirm({ title: 'Анулиране на начислението?', description: 'Задълженията отпадат. Вече платеното остава като кредит на апартаментите и покрива други техни задължения.', reasonLabel: 'Причина', confirmLabel: 'Анулирай', destructive: true })
-    if (reason !== undefined) await run('cancelAssessment', [id, reason], 'Начислението е анулирано')
+    const reason = await confirm({ title: 'Анулиране на таксата за месеца?', description: 'Задълженията отпадат. Вече платеното остава като кредит на апартаментите и покрива други техни задължения.', reasonLabel: 'Причина', confirmLabel: 'Анулирай', destructive: true })
+    if (reason !== undefined) await run('cancelAssessment', [id, reason], 'Таксата е анулирана')
   }
 
   return (
@@ -39,21 +39,21 @@ export function AssessmentDetail() {
       <PageHeader
         title={name}
         description={`${formatPeriod(assessment.period)}, ${data.buildings.find((b) => b.id === assessment.buildingId)?.name ?? ''}`}
-        back="/assessments"
+        back={`/fees/${assessment.feeTypeId}`}
         badge={<StatusBadge status={CHARGE_STATE[totals.state]} />}
         actions={<>
-          <Button variant="outline" onClick={() => downloadCsv(`nachislenie-${assessment.period}`, ['Апартамент', 'Собственик', 'Начислено €', 'Платено €', 'Остава €'],
+          <Button variant="outline" onClick={() => downloadCsv(`taksa-${assessment.period}`, ['Апартамент', 'Собственик', 'Сума €', 'Платено €', 'Остава €'],
             rows.map((r) => [r.apartment.number, apartmentOwnerNames(data, r.apartment.id), r.item.amount / 100, r.paid / 100, (r.item.amount - r.paid) / 100]))}><Download /> Експорт</Button>
           {canEdit('assessments') && assessment.status !== 'cancelled' && <Button variant="outline" onClick={cancel}><Ban /> Анулирай</Button>}
         </>}
       />
       <Card><CardContent className="pt-4 sm:pt-6"><DetailList items={[
-        ['Начислено', formatCurrency(totals.amount)], ['Платено', formatCurrency(totals.paid)], ['Остава', formatCurrency(totals.due)],
-        ['Падеж', formatDate(assessment.dueDate)], ['Изчисление', assessment.formula], ['Създадено на', formatDate(assessment.createdAt)],
+        ['Общо', formatCurrency(totals.amount)], ['Платено', formatCurrency(totals.paid)], ['Остава', formatCurrency(totals.due)],
+        ['Платима до', formatDate(assessment.dueDate)], ['Изчисление', assessment.formula], ['Изпратена на', formatDate(assessment.createdAt)],
       ]} /></CardContent></Card>
       <Card>
         <Table>
-          <TableHeader><TableRow><TableHead>Апартамент</TableHead><TableHead>Собственик</TableHead><TableHead className="text-right">Начислено</TableHead><TableHead className="text-right">Платено</TableHead><TableHead>Статус</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>Апартамент</TableHead><TableHead>Собственик</TableHead><TableHead className="text-right">Сума</TableHead><TableHead className="text-right">Платено</TableHead><TableHead>Статус</TableHead></TableRow></TableHeader>
           <TableBody>
             {page.rows.map(({ item, apartment, paid }) => (
               <TableRow key={item.id}>

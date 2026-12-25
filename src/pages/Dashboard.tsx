@@ -57,9 +57,9 @@ export function Dashboard() {
         <Card><CardContent className="flex flex-col gap-3 pt-4 text-sm sm:flex-row sm:items-center sm:justify-between sm:pt-6">
           <p className="flex items-start gap-3">
             <CalendarCheck className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
-            <span><span className="font-medium">Таксите за {formatPeriod(period)} чакат начисляване</span><span className="block text-muted-foreground">{waitingFees.map((f) => f.feeType.name).join(', ')}: общо {formatCurrency(sum(waitingFees, (f) => f.total))}</span></span>
+            <span><span className="font-medium">Таксите за {formatPeriod(period)} чакат изпращане</span><span className="block text-muted-foreground">{waitingFees.map((f) => f.feeType.name).join(', ')}: общо {formatCurrency(sum(waitingFees, (f) => f.total))}</span></span>
           </p>
-          <Button className="shrink-0" asChild><Link to="/assessments/month">Прегледай и начисли</Link></Button>
+          <Button className="shrink-0" asChild><Link to="/fees">Прегледай и изпрати</Link></Button>
         </CardContent></Card>
       )}
 
@@ -71,7 +71,7 @@ export function Dashboard() {
         <StatCard label="Приходи този месец" value={formatCurrency(month.income)} hint={formatPeriod(period)} icon={TrendingUp} to="/reports" />
         <StatCard label="Разходи този месец" value={formatCurrency(month.expenses)} hint={formatPeriod(period)} icon={TrendingDown} to="/reports" />
         <StatCard label="Неплатени задължения" value={formatCurrency(debt)} hint={`${overdueApartments.length} апартамента с просрочие`} icon={AlertTriangle} tone={overdueApartments.length ? 'bad' : undefined} to="/apartments?balance=overdue" />
-        <StatCard label="Събираемост" value={charged ? formatPercent((collected / charged) * 100, 1) : '—'} hint="От всички начисления" icon={Percent} to="/assessments" />
+        <StatCard label="Събираемост" value={charged ? formatPercent((collected / charged) * 100, 1) : '—'} hint="От всички изпратени такси" icon={Percent} to="/fees" />
       </div>
 
       <div className="grid gap-6 lg:grid-cols-3">

@@ -25,6 +25,8 @@ export interface User extends Base {
   ownerId?: string
   residentId?: string
   isActive: boolean
+  /** When the owner last looked at the fees. Newer ones are announced. */
+  feesSeenAt?: string
   /** Id of the login in Supabase */
   authId?: string
   /** Set while the user still has the temporary password */
@@ -102,7 +104,11 @@ export interface Resident extends Base {
 }
 
 export type FeeCategory = 'monthly' | 'extraordinary' | 'repair_fund' | 'target_fund' | 'penalty' | 'other'
-export type CalculationMethod = 'fixed' | 'per_person' | 'ideal_parts' | 'area' | 'hybrid'
+/** 'split' shares one total between the apartments, the others have a price */
+export type CalculationMethod = 'fixed' | 'per_person' | 'ideal_parts' | 'area' | 'split' | 'hybrid'
+export type Distribution = 'equal' | 'ideal_parts' | 'area' | 'per_person'
+/** A total in cents and what each apartment's share depends on */
+export interface Split { total: number; by: Distribution }
 
 export interface FeeType extends Base {
   code: string
@@ -113,7 +119,7 @@ export interface FeeType extends Base {
   isActive: boolean
 }
 
-/** Rates in cents. Only the rates used by the calculation method matter. */
+/** Rates in cents. Only those used by the calculation method matter. */
 export interface FeeRates {
   /** per apartment */
   fixedAmount: number
@@ -127,12 +133,14 @@ export interface FeeRates {
   amountPerSqm: number
 }
 
+/** The price of a fee */
 export interface FeeRule extends Base, FeeRates {
   buildingId: string
   feeTypeId: string
   calculationMethod: CalculationMethod
+  split?: Split
   isActive: boolean
-  /** The next month to charge on its own, e.g. '2026-02'. Empty when a person has to charge it. */
+  /** The next month to charge on its own, e.g. '2026-02'. Empty when a person has to send it. */
   nextPeriod?: string
 }
 

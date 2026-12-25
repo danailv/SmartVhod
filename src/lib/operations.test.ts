@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AppState } from '../types/entities'
+import type { AppState, Distribution } from '../types/entities'
 import { applyOperation, emptyState, parseState, type Actor, type Tx } from './tx'
 import * as ops from './operations'
 import { createSampleData } from './sample-data'
-import { apartmentBalance, cashFlow, getLedger, itemDue, quorum, voteResult } from './selectors'
+import { apartmentBalance, cashFlow, getLedger, itemDue, newFees, quorum, voteResult } from './selectors'
 import { endOfPeriod, splitAmount, sum, today } from './utils'
 
 const manager: Actor = { id: 'manager', name: 'Домоуправител', role: 'property_manager' }
@@ -104,7 +104,7 @@ describe('required financial scenarios (SRS 9.2)', () => {
 describe('charges', () => {
   it('refuses a second charge for the same fee and period, unless the first is cancelled', () => {
     const { id } = charge()
-    expect(() => charge()).toThrow('вече е начислена')
+    expect(() => charge()).toThrow('вече е изпратена')
     run((tx) => ops.cancelAssessment(tx, id, 'Грешка'))
     expect(() => charge()).not.toThrow()
   })
@@ -129,7 +129,7 @@ describe('charges', () => {
 
     it('charges the confirmed amounts, all or nothing', () => {
       expect(() => month(5999)).toThrow('се промениха')
-      expect(() => month(6000, { fees: [{ feeTypeId: 'f', total: 6000 }, { feeTypeId: 'f', total: 6000 }] })).toThrow('вече е начислена')
+      expect(() => month(6000, { fees: [{ feeTypeId: 'f', total: 6000 }, { feeTypeId: 'f', total: 6000 }] })).toThrow('вече е изпратена')
       expect(() => month(6000, { fees: [] })).toThrow('поне една')
       expect(service.getState().assessments).toHaveLength(0)
       month(6000)
@@ -208,19 +208,22 @@ describe('accounts', () => {
   })
 })
 
-describe('automatic fees', () => {
+describe('fees', () => {
   const on = (day: string) => vi.setSystemTime(new Date(`${day}T10:00:00Z`))
-  beforeEach(() => { vi.useFakeTimers(); on('2026-01-20'); state.feeRules = [] })
+  beforeEach(() => { vi.useFakeTimers(); on('2026-01-20'); state.feeRules = []; state.feeTypes = [] })
   afterEach(() => { vi.useRealTimers() })
-  const rule = { buildingId: 'b', feeTypeId: 'f', calculationMethod: 'fixed', isActive: true, fixedAmount: 3000, amountPerPerson: 0, amountPerIdealPart: 0, amountPerSqm: 0 } as const
-  const save = (extra = {}, id?: string, automatic = true) => run((tx) => ops.saveFeeRule(tx, { ...rule, ...extra }, id, automatic))
+  const input = { name: 'Почистване', category: 'monthly', repeat: 'monthly', calculationMethod: 'fixed', fixedAmount: 3000, amountPerPerson: 0, amountPerIdealPart: 0, amountPerSqm: 0 } as const
+  /** @param total what the person saw, or nothing when it is not sent now */
+  const save = (extra: Partial<ops.FeeInput> = {}, total?: number, id?: string, dueDate = '2026-01-31') =>
+    run((tx) => ops.saveFee(tx, { ...input, ...extra }, id, total === undefined ? undefined : { dueDate, total }))
   const newMonth = () => run((tx) => ops.addAutomaticCharges(tx))
-  const charged = () => service.getState().assessments.map((a) => [a.period, a.dueDate])
+  const sent = () => service.getState().assessments.map((a) => [a.period, a.dueDate])
   const next = () => service.getState().feeRules[0]!.nextPeriod
 
-  it('are charged when the rule is created and then once every month', () => {
-    save()
-    expect(charged()).toEqual([['2026-01', '2026-01-31']])
+  it('are sent when they are created and then once every month', () => {
+    const fee = save({}, 6000, undefined, '2026-02-10')
+    expect(fee).toMatchObject({ code: 'ТАКСА-00001', isActive: true })
+    expect(sent()).toEqual([['2026-01', '2026-02-10']])
     expect(ledger().debtByApartment.get('a1')).toBe(3000)
     newMonth()
     expect(ops.hasChargesDue(service.getState())).toBe(false)
@@ -229,58 +232,109 @@ describe('automatic fees', () => {
     newMonth()
     newMonth()
     // February was missed by everyone, so it is not overdue from the start
-    expect(charged()).toEqual([['2026-01', '2026-01-31'], ['2026-02', '2026-03-31'], ['2026-03', '2026-03-31']])
+    expect(sent()).toEqual([['2026-01', '2026-02-10'], ['2026-02', '2026-03-31'], ['2026-03', '2026-03-31']])
     expect(next()).toBe('2026-04')
   })
 
-  it('stay with the manager unless the rule says so', () => {
-    const { id } = save({}, undefined, false)
-    on('2026-02-02')
-    newMonth()
-    expect(charged()).toEqual([])
-    save({}, id)
-    expect(charged()).toEqual([['2026-02', '2026-02-28']])
-    save({ isActive: false }, id)
-    on('2026-05-02')
-    newMonth()
-    expect(charged()).toHaveLength(1)
-    save({}, id)
-    expect(charged().map(([period]) => period)).toEqual(['2026-02', '2026-05'])
+  it('are saved only with the amounts the person saw', () => {
+    expect(() => save({}, 5999)).toThrow('се промениха')
+    expect(() => save({})).toThrow('се промениха')
+    expect(service.getState().feeTypes).toHaveLength(0)
+    const { id } = save({ repeat: 'manual' })
+    expect(() => run((tx) => ops.generateAssessment(tx, { buildingId: 'b', feeTypeId: id, period: '2026-01', dueDate: '2026-01-31' }, 1))).toThrow('се промениха')
+    expect(sent()).toEqual([])
   })
 
-  it('are not charged twice, or again after someone took them back', () => {
-    const { id } = save({}, undefined, false)
-    const { id: assessment } = charge('2026-01')
-    save({}, id)
-    expect([charged().length, next()]).toEqual([1, '2026-02'])
+  it('need an own name and a price', () => {
+    save({}, 6000)
+    expect(() => save({ name: 'почистване' }, 6000)).toThrow('Вече има такса')
+    expect(() => save({ name: 'Друга', fixedAmount: 0 })).toThrow('сума')
+    expect(() => save({ name: 'Друга', calculationMethod: 'split' })).toThrow('нула')
+  })
+
+  it('stay with the manager until they are switched to every month', () => {
+    const { id } = save({ repeat: 'manual' })
+    on('2026-02-02')
+    newMonth()
+    expect(sent()).toEqual([])
+    save({}, 6000, id, '2026-02-28')
+    expect(sent()).toEqual([['2026-02', '2026-02-28']])
+    expect(service.getState().feeRules).toHaveLength(1)
+  })
+
+  it('do not send the months in which they were stopped', () => {
+    const { id } = save({}, 6000)
+    run((tx) => ops.setFeeActive(tx, id, false))
+    on('2026-04-02')
+    newMonth()
+    save({ fixedAmount: 4000 }, undefined, id)
+    expect(ops.isFeeActive(service.getState().feeTypes[0]!, service.getState().feeRules[0])).toBe(false)
+    run((tx) => ops.setFeeActive(tx, id, true))
+    newMonth()
+    expect([sent().length, next()]).toEqual([1, '2026-05'])
+    on('2026-05-01')
+    newMonth()
+    expect(ledger().debtByApartment.get('a1')).toBe(7000)
+  })
+
+  it('are not sent twice, or again after someone took them back', () => {
+    const { id } = save({ repeat: 'manual' })
+    const { id: assessment } = run((tx) => ops.generateAssessment(tx, { buildingId: 'b', feeTypeId: id, period: '2026-01', dueDate: '2026-01-31' }))
+    save({}, undefined, id)
+    expect([sent().length, next()]).toEqual([1, '2026-02'])
     run((tx) => ops.cancelAssessment(tx, assessment, 'Грешка'))
-    save({ fixedAmount: 4000 }, id)
+    save({ fixedAmount: 4000 }, undefined, id)
     newMonth()
-    expect([charged().length, next()]).toEqual([1, '2026-02'])
+    expect([sent().length, next()]).toEqual([1, '2026-02'])
+    expect(() => run((tx) => ops.deleteFee(tx, id))).toThrow('Спрете я')
   })
 
-  it('charge an extraordinary fee once', () => {
-    state.feeTypes[0] = { ...state.feeTypes[0]!, category: 'extraordinary' }
-    const { id } = save()
-    on('2026-02-02')
+  it('can be sent only once, also when they are edited months later', () => {
+    const { id, category } = save({ repeat: 'once' }, 6000)
+    expect(category).toBe('extraordinary')
+    on('2026-03-02')
     newMonth()
-    expect([charged().length, next()]).toEqual([1, undefined])
-    save({}, id, false)
-    expect(charged()).toHaveLength(1)
+    save({ repeat: 'once', name: 'Ремонт' }, undefined, id)
+    expect([sent().length, next()]).toEqual([1, undefined])
   })
 
-  it('never fail: a fee that cannot be calculated waits for a person', () => {
+  it('never fail: one that cannot be calculated waits for a person', () => {
     state.apartments = state.apartments.map((a) => ({ ...a, idealParts: undefined }))
     save({ calculationMethod: 'ideal_parts', amountPerIdealPart: 100 })
-    expect([charged().length, next()]).toEqual([0, '2026-02'])
+    expect([sent().length, next()]).toEqual([0, '2026-02'])
     expect(ops.monthlyFees(service.getState(), 'b', '2026-01')[0]).toMatchObject({ isAutomatic: true, problem: expect.any(String) })
   })
 
   it('count dogs with their own price', () => {
     state.apartments = [{ ...state.apartments[0]!, people: 2, dogs: 2 }, { ...state.apartments[1]!, people: 1 }]
-    save({ calculationMethod: 'per_person', amountPerPerson: 500, amountPerDog: 300 })
+    save({ calculationMethod: 'per_person', amountPerPerson: 500, amountPerDog: 300 }, 2100)
     expect(service.getState().assessmentItems.map((i) => i.amount)).toEqual([1600, 500])
     expect(service.getState().assessments[0]!.formula).toMatch(/на живущ \+ .*на куче/)
+  })
+
+  it('can share one total every month', () => {
+    state.apartments = [{ ...state.apartments[0]!, people: 2 }, { ...state.apartments[1]!, people: 4 }]
+    save({ calculationMethod: 'split', split: { total: 30000, by: 'per_person' } }, 30000)
+    state.apartments[0]!.people = 4
+    on('2026-02-01')
+    newMonth()
+    expect(service.getState().assessmentItems.map((i) => i.amount)).toEqual([10000, 20000, 15000, 15000])
+    expect(service.getState().assessments[1]!.formula).toContain('според броя живущи')
+  })
+
+  it('are new for the owner until they look', () => {
+    const owner = () => service.getState().users.find((u) => u.id === 'owner1')!
+    const fresh = () => newFees(service.getState(), ledger(), owner()).filter((n) => n.item.apartmentId === 'a1')
+    save({}, 6000)
+    expect(fresh()).toMatchObject([{ item: { amount: 3000 } }])
+    on('2026-01-21')
+    service.transact((tx) => ops.markFeesSeen(tx), { id: 'owner1', name: 'Първи', role: 'owner' })
+    expect(fresh()).toEqual([])
+    on('2026-02-01')
+    newMonth()
+    expect(fresh()).toHaveLength(1)
+    pay(6000)
+    expect(fresh()).toEqual([])
   })
 })
 
@@ -403,7 +457,7 @@ describe('register', () => {
 
     it('stops fees and meetings that need them', () => {
       add('3', 40)
-      const split = (by: ops.Distribution) => run((tx) => ops.generateAssessment(tx, { buildingId: 'b', feeTypeId: 'f', period: '2026-01', dueDate: '2026-01-31', split: { total: 9000, by } }))
+      const split = (by: Distribution) => run((tx) => ops.generateAssessment(tx, { buildingId: 'b', feeTypeId: 'f', period: '2026-01', dueDate: '2026-01-31', split: { total: 9000, by } }))
       expect(() => split('ideal_parts')).toThrow('ап. 3')
       expect(() => split('area')).not.toThrow()
       state.feeRules[0] = { ...state.feeRules[0]!, calculationMethod: 'hybrid', amountPerIdealPart: 100 }

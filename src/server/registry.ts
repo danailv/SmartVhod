@@ -46,15 +46,15 @@ const resident = object({
   firstName: required, lastName: required, email: line, phone: required, residencyStatus: keysOf(RESIDENCY), apartmentId: optional(id),
   moveInDate: optional(day), moveOutDate: optional(day), emergencyContact: optional(line), emergencyPhone: optional(line),
 })
-const feeType = object({ code: required, name: required, description: optional(line), category: keysOf(FEE_CATEGORY), defaultCalculationMethod: keysOf(CALCULATION), isActive: flag })
-const feeRule = object({
-  buildingId: id, feeTypeId: id, calculationMethod: keysOf(CALCULATION), isActive: flag,
-  fixedAmount: cents, amountPerPerson: cents, amountPerDog: optional(cents), amountPerIdealPart: cents, amountPerSqm: cents,
+const split = z.object({ total: cents, by: keysOf(DISTRIBUTION) })
+const fee = object({
+  name: required, description: optional(line), category: keysOf(FEE_CATEGORY), repeat: z.enum(['monthly', 'once', 'manual']), calculationMethod: keysOf(CALCULATION),
+  split: optional(split), fixedAmount: cents, amountPerPerson: cents, amountPerDog: optional(cents), amountPerIdealPart: cents, amountPerSqm: cents,
 })
 const period = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)
 const month = object({ buildingId: id, period, dueDate: day, fees: z.array(z.object({ feeTypeId: id, total: cents })).min(1).max(100) })
 const assessment = object({
-  buildingId: id, feeTypeId: id, period, dueDate: day, split: optional(z.object({ total: cents, by: keysOf(DISTRIBUTION) })),
+  buildingId: id, feeTypeId: id, period, dueDate: day, split: optional(split),
 })
 const payment = object({
   apartmentId: id, payerName: required, amount: cents, paymentDate: day, paymentMethod: keysOf(PAYMENT_METHOD), reference: optional(line), cashAccountId: id,
@@ -123,11 +123,11 @@ export const OPERATIONS = {
   saveResident: entry({ allowed: editor('residents'), args: z.tuple([resident, optional(id)]), run: ops.saveResident }),
   deleteResident: entry({ allowed: editor('residents'), args: z.tuple([id]), run: ops.deleteResident }),
 
-  saveFeeType: entry({ allowed: editor('fees'), args: z.tuple([feeType, optional(id)]), run: ops.saveFeeType }),
-  deleteFeeType: entry({ allowed: editor('fees'), args: z.tuple([id]), run: ops.deleteFeeType }),
-  saveFeeRule: entry({ allowed: editor('fees'), args: z.tuple([feeRule, optional(id), optional(flag)]), run: ops.saveFeeRule }),
-  deleteFeeRule: entry({ allowed: editor('fees'), args: z.tuple([id]), run: ops.deleteFeeRule }),
-  generateAssessment: entry({ allowed: editor('assessments'), args: z.tuple([assessment]), run: ops.generateAssessment }),
+  saveFee: entry({ allowed: editor('fees'), args: z.tuple([fee, optional(id), optional(z.object({ dueDate: day, total: cents }))]), run: ops.saveFee }),
+  setFeeActive: entry({ allowed: editor('fees'), args: z.tuple([id, flag]), run: ops.setFeeActive }),
+  deleteFee: entry({ allowed: editor('fees'), args: z.tuple([id]), run: ops.deleteFee }),
+  markFeesSeen: entry({ allowed: viewer('myFees'), args: z.tuple([]), run: ops.markFeesSeen }),
+  generateAssessment: entry({ allowed: editor('assessments'), args: z.tuple([assessment, optional(cents)]), run: ops.generateAssessment }),
   generateMonth: entry({ allowed: editor('assessments'), args: z.tuple([month]), run: ops.generateMonth }),
   cancelAssessment: entry({ allowed: editor('assessments'), args: z.tuple([id, long]), run: ops.cancelAssessment }),
   registerPayment: entry({ allowed: editor('payments'), args: z.tuple([payment]), run: ops.registerPayment }),

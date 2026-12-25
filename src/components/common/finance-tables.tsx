@@ -24,7 +24,7 @@ export function ChargesTable({ apartmentIds, onlyOpen }: { apartmentIds: string[
     .filter((row) => !onlyOpen || (row.state !== 'paid' && row.state !== 'cancelled'))
     .sort((a, b) => b.assessment.period.localeCompare(a.assessment.period))
   const { rows, pager } = usePagination(all)
-  if (all.length === 0) return <EmptyState title={onlyOpen ? 'Няма неплатени задължения.' : 'Няма начисления.'} />
+  if (all.length === 0) return <EmptyState title={onlyOpen ? 'Няма неплатени задължения.' : 'Няма такси.'} />
   return (
     <>
       <Table>

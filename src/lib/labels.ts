@@ -1,9 +1,9 @@
 import type {
   AcquisitionType, AnnouncementType, ApartmentStatus, ApartmentType, AuditAction, AuditEntity, CalculationMethod, CashAccountType,
-  ComplaintCategory, ComplaintPriority, ComplaintStatus, DocumentAccess, DocumentCategory, Expense, ExpenseCategory, FeeCategory,
+  ComplaintCategory, ComplaintPriority, ComplaintStatus, Distribution, DocumentAccess, DocumentCategory, Expense, ExpenseCategory, FeeCategory,
   MajorityRule, MeetingStatus, Payment, PaymentMethod, QuorumType, ResidencyStatus, TransactionType, UserRole, VoteChoice,
 } from '../types/entities'
-import type { Distribution } from './operations'
+import type { Repeat } from './operations'
 import type { AssessmentState } from './selectors'
 
 export type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline' | 'success' | 'warning' | 'info'
@@ -24,11 +24,14 @@ export const RESIDENCY: Record<ResidencyStatus, string> = { owner: 'Собств
 export const FEE_CATEGORY: Record<FeeCategory, string> = {
   monthly: 'Месечна', extraordinary: 'Извънредна', repair_fund: 'Ремонтен фонд', target_fund: 'Целеви фонд', penalty: 'Лихва', other: 'Друга',
 }
+export const REPEAT: Record<Repeat, string> = {
+  monthly: 'Всеки месец, автоматично', once: 'Само веднъж', manual: 'Само ръчно',
+}
 export const CALCULATION: Record<CalculationMethod, string> = {
-  fixed: 'Фиксирана сума', per_person: 'На живущ', ideal_parts: 'По идеални части', area: 'По площ', hybrid: 'Комбинирано',
+  per_person: 'На живущ', fixed: 'Еднакво за всеки апартамент', ideal_parts: 'По идеални части', area: 'По площ', split: 'Обща сума, разделена между всички', hybrid: 'Комбинирано',
 }
 export const DISTRIBUTION: Record<Distribution, string> = {
-  ideal_parts: 'По идеални части', equal: 'Поравно', area: 'По площ', per_person: 'По брой живущи',
+  per_person: 'По брой живущи', equal: 'Поравно', ideal_parts: 'По идеални части', area: 'По площ',
 }
 export const CHARGE_STATE: Status<AssessmentState> = {
   paid: { label: 'Платено', variant: 'success' }, partial: { label: 'Частично платено', variant: 'warning' }, unpaid: { label: 'За плащане', variant: 'info' },
@@ -86,12 +89,12 @@ export const DOCUMENT_ACCESS: Record<DocumentAccess, string> = {
 export const AUDIT_ACTION: Status<AuditAction> = {
   create: { label: 'Създаване', variant: 'success' }, update: { label: 'Промяна', variant: 'info' }, delete: { label: 'Изтриване', variant: 'destructive' },
   cancel: { label: 'Анулиране', variant: 'destructive' }, storno: { label: 'Сторно', variant: 'destructive' }, payment: { label: 'Плащане', variant: 'success' },
-  assessment: { label: 'Начисляване', variant: 'info' }, transfer: { label: 'Трансфер', variant: 'info' }, vote: { label: 'Гласуване', variant: 'info' },
+  assessment: { label: 'Изпращане на такса', variant: 'info' }, transfer: { label: 'Трансфер', variant: 'info' }, vote: { label: 'Гласуване', variant: 'info' },
   login: { label: 'Вход', variant: 'secondary' }, logout: { label: 'Изход', variant: 'secondary' },
 }
 export const AUDIT_ENTITY: Record<AuditEntity, string> = {
   users: 'Потребител', buildings: 'Сграда', apartments: 'Апартамент', owners: 'Собственик', ownerships: 'Собственост',
-  residents: 'Живущ', feeTypes: 'Такса', feeRules: 'Правило', assessments: 'Начисление', assessmentItems: 'Задължение', payments: 'Плащане',
+  residents: 'Живущ', feeTypes: 'Такса', feeRules: 'Цена на такса', assessments: 'Изпратена такса', assessmentItems: 'Задължение', payments: 'Плащане',
   cashAccounts: 'Каса', transactions: 'Движение', expenses: 'Разход', recurringExpenses: 'Месечен разход', suppliers: 'Доставчик', targetFunds: 'Целеви фонд', meetings: 'Събрание',
   votes: 'Глас', announcements: 'Обявление', complaints: 'Сигнал', documents: 'Документ', auditLogs: 'Журнал', session: 'Сесия',
 }

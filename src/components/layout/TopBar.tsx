@@ -1,25 +1,26 @@
 import { useNavigate } from 'react-router-dom'
 import { Bell, LogOut, Menu, Moon, Settings, Sun, User } from 'lucide-react'
-import { useData, useUser, useWaitingFees } from '../../contexts/AuthContext'
+import { useData, useNewFees, useUser, useWaitingFees } from '../../contexts/AuthContext'
 import { ROLE } from '../../lib/labels'
 import { run } from '../../lib/run'
 import { signOut } from '../../lib/session'
 import { useTheme } from '../../lib/theme'
-import { cn, currentPeriod, formatDate, formatPeriod } from '../../lib/utils'
+import { cn, currentPeriod, formatCurrency, formatDate, formatPeriod, sum } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { GlobalSearch } from './GlobalSearch'
 
 export function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
   const { user, role, canView, canEdit } = useUser()
-  const { announcements, users } = useData()
+  const { announcements, feeTypes, users } = useData()
   const { dark, setDark } = useTheme()
   const navigate = useNavigate()
   const recent = [...announcements].sort((a, b) => b.publishAt.localeCompare(a.publishAt)).slice(0, 5)
   const waiting = canEdit('users') ? users.filter((u) => u.request).length : 0
   const feesWait = useWaitingFees().length > 0
   const unread = announcements.filter((a) => !a.readBy.includes(user.id))
-  const count = unread.length + waiting + Number(feesWait)
+  const newFees = useNewFees()
+  const count = unread.length + waiting + Number(feesWait) + newFees.length
 
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b bg-card px-4 lg:px-6">
@@ -42,8 +43,14 @@ export function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
               <DropdownMenuLabel>Известия</DropdownMenuLabel>
               <DropdownMenuSeparator />
               {waiting > 0 && <DropdownMenuItem className="font-semibold" onSelect={() => navigate('/users')}>{waiting === 1 ? '1 човек чака одобрение' : `${waiting} души чакат одобрение`}</DropdownMenuItem>}
-              {feesWait && <DropdownMenuItem className="font-semibold" onSelect={() => navigate('/assessments/month')}>Таксите за {formatPeriod(currentPeriod())} чакат начисляване</DropdownMenuItem>}
-              {recent.length === 0 && waiting === 0 && !feesWait && <p className="p-3 text-sm text-muted-foreground">Няма известия.</p>}
+              {feesWait && <DropdownMenuItem className="font-semibold" onSelect={() => navigate('/fees')}>Таксите за {formatPeriod(currentPeriod())} чакат изпращане</DropdownMenuItem>}
+              {newFees.length > 0 && (
+                <DropdownMenuItem className="flex-col items-start gap-0.5" onSelect={() => navigate('/my-fees')}>
+                  <span className="font-semibold">{newFees.length === 1 ? 'Нова такса' : `Нови такси: ${newFees.length}`}</span>
+                  <span className="text-xs text-muted-foreground">{[...new Set(newFees.map((n) => feeTypes.find((f) => f.id === n.assessment.feeTypeId)?.name))].join(', ')}: {formatCurrency(sum(newFees, (n) => n.item.amount))}</span>
+                </DropdownMenuItem>
+              )}
+              {recent.length === 0 && waiting === 0 && !feesWait && newFees.length === 0 && <p className="p-3 text-sm text-muted-foreground">Няма известия.</p>}
               {recent.map((a) => {
                 const isUnread = !a.readBy.includes(user.id)
                 return (
