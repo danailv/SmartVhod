@@ -11,7 +11,7 @@ import { useData } from '../contexts/AuthContext'
 import { APARTMENT_STATUS, APARTMENT_TYPE, optionsOf } from '../lib/labels'
 import { run } from '../lib/run'
 import { currentOwnerships, ownerName } from '../lib/selectors'
-import { choice, integer, number, text } from '../lib/validation'
+import { choice, integer, number, optionalNumber, text } from '../lib/validation'
 
 const schema = z.object({
   buildingId: choice('Изберете сграда'),
@@ -20,7 +20,7 @@ const schema = z.object({
   floor: integer(-5, 60),
   roomCount: integer(0, 50),
   area: number(1, 10000),
-  idealParts: number(0.0001, 100, 'Въведете процент между 0 и 100'),
+  idealParts: optionalNumber(0.0001, 100, 'Въведете процент между 0 и 100'),
   type: z.enum(['residential', 'commercial', 'office', 'garage', 'storage']),
   status: z.enum(['occupied', 'vacant', 'renovation']),
   owners: z.array(z.object({ ownerId: choice('Изберете собственик'), share: number(0.01, 100, 'Процент до 100') })),
@@ -62,7 +62,7 @@ export function ApartmentForm() {
         <FormInput name="number" label="Номер" placeholder="напр. А-12" />
         <FormInput name="floor" label="Етаж" type="number" />
         <FormInput name="area" label="Площ (м²)" type="number" step="0.01" min={1} />
-        <FormInput name="idealParts" label="Идеални части (%)" type="number" step="0.0001" min={0} hint="Дял от общите части на сградата" />
+        <FormInput name="idealParts" label="Идеални части (%)" type="number" step="0.0001" min={0} hint="По избор. Ако не ги знаете, оставете празно и ги изчислете, когато добавите всички апартаменти." />
         <FormInput name="roomCount" label="Стаи" type="number" min={0} />
         <FormSelect name="type" label="Вид" options={optionsOf(APARTMENT_TYPE)} />
         <FormSelect name="status" label="Статус" options={optionsOf(APARTMENT_STATUS)} />

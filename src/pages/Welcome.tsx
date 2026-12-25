@@ -3,17 +3,20 @@ import { useNavigate } from 'react-router-dom'
 import { PasswordForm } from '../components/common/password-form'
 import { Button } from '../components/ui/button'
 import { Card, CardContent } from '../components/ui/card'
+import { useAuth } from '../contexts/AuthContext'
 import { request } from '../lib/session'
 import { attempt } from '../lib/run'
 import { BuildingForm } from './BuildingForm'
 import { SignOut, WelcomeLayout } from './Login'
 
 export function FirstPassword() {
+  const { session } = useAuth()
+  const google = session.status === 'ready' && session.login.google
   return (
     <WelcomeLayout>
       <Card><CardContent className="space-y-4 pt-4 sm:pt-6">
-        <div><h1 className="text-lg font-semibold">Изберете своя парола</h1><p className="mt-1 text-sm text-muted-foreground">Влезли сте с временна парола. Сменете я, за да продължите.</p></div>
-        <PasswordForm currentLabel="Временна парола" />
+        <div><h1 className="text-lg font-semibold">Изберете своя парола</h1><p className="mt-1 text-sm text-muted-foreground">{google ? 'Профилът ви още има временна парола. Сменете я, за да продължите. И занапред можете да влизате с Google.' : 'Влезли сте с временна парола. Сменете я, за да продължите.'}</p></div>
+        <PasswordForm currentLabel="Временна парола" askCurrent={!google} />
       </CardContent></Card>
       <div className="text-center"><SignOut /></div>
     </WelcomeLayout>

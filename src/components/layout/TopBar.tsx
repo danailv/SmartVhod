@@ -1,11 +1,11 @@
 import { useNavigate } from 'react-router-dom'
 import { Bell, LogOut, Menu, Moon, Settings, Sun, User } from 'lucide-react'
-import { useData, useUser } from '../../contexts/AuthContext'
+import { useData, useUser, useWaitingFees } from '../../contexts/AuthContext'
 import { ROLE } from '../../lib/labels'
 import { run } from '../../lib/run'
 import { signOut } from '../../lib/session'
 import { useTheme } from '../../lib/theme'
-import { cn, formatDate } from '../../lib/utils'
+import { cn, currentPeriod, formatDate, formatPeriod } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { GlobalSearch } from './GlobalSearch'
@@ -17,7 +17,9 @@ export function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
   const navigate = useNavigate()
   const recent = [...announcements].sort((a, b) => b.publishAt.localeCompare(a.publishAt)).slice(0, 5)
   const waiting = canEdit('users') ? users.filter((u) => u.request).length : 0
+  const feesWait = useWaitingFees().length > 0
   const unread = announcements.filter((a) => !a.readBy.includes(user.id))
+  const count = unread.length + waiting + Number(feesWait)
 
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b bg-card px-4 lg:px-6">
@@ -27,11 +29,11 @@ export function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
         {canView('announcements') && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="relative" aria-label={`Известия, ${unread.length + waiting} непрочетени`}>
+              <Button variant="ghost" size="icon" className="relative" aria-label={`Известия, ${count} непрочетени`}>
                 <Bell />
-                {unread.length + waiting > 0 && (
+                {count > 0 && (
                   <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-destructive-foreground">
-                    {unread.length + waiting}
+                    {count}
                   </span>
                 )}
               </Button>
@@ -40,7 +42,8 @@ export function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
               <DropdownMenuLabel>Известия</DropdownMenuLabel>
               <DropdownMenuSeparator />
               {waiting > 0 && <DropdownMenuItem className="font-semibold" onSelect={() => navigate('/users')}>{waiting === 1 ? '1 човек чака одобрение' : `${waiting} души чакат одобрение`}</DropdownMenuItem>}
-              {recent.length === 0 && waiting === 0 && <p className="p-3 text-sm text-muted-foreground">Няма известия.</p>}
+              {feesWait && <DropdownMenuItem className="font-semibold" onSelect={() => navigate('/assessments/month')}>Таксите за {formatPeriod(currentPeriod())} чакат начисляване</DropdownMenuItem>}
+              {recent.length === 0 && waiting === 0 && !feesWait && <p className="p-3 text-sm text-muted-foreground">Няма известия.</p>}
               {recent.map((a) => {
                 const isUnread = !a.readBy.includes(user.id)
                 return (

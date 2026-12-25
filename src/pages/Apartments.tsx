@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { Download, Plus } from 'lucide-react'
 import { ApartmentTable } from '../components/common/apartment-table'
 import { BuildingFilter, FilterSelect } from '../components/common/filters'
+import { IdealPartsButton, MissingIdealParts } from '../components/common/ideal-parts'
 import { PageHeader, SearchInput, Toolbar, usePagination } from '../components/common/page'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
@@ -34,7 +35,7 @@ export function Apartments() {
   const page = usePagination(rows)
 
   const exportRows = () => downloadCsv(`apartamenti-${today()}`, ['Номер', 'Сграда', 'Етаж', 'Площ', 'Идеални части %', 'Собственик', 'Салдо €'],
-    rows.map((a) => [a.number, buildingName(a.buildingId), String(a.floor), a.area, String(a.idealParts).replace('.', ','), apartmentOwnerNames(data, a.id), apartmentBalance(data.ledger, a.id) / 100]))
+    rows.map((a) => [a.number, buildingName(a.buildingId), String(a.floor), a.area, String(a.idealParts ?? '').replace('.', ','), apartmentOwnerNames(data, a.id), apartmentBalance(data.ledger, a.id) / 100]))
 
   return (
     <div className="space-y-6">
@@ -42,9 +43,11 @@ export function Apartments() {
         title="Апартаменти"
         actions={<>
           <Button variant="outline" onClick={exportRows} disabled={!rows.length}><Download /> Експорт</Button>
+          <IdealPartsButton />
           {canEdit('apartments') && <Button asChild><Link to="/apartments/new"><Plus /> Нов апартамент</Link></Button>}
         </>}
       />
+      <MissingIdealParts />
       <Toolbar>
         <SearchInput value={query} onChange={setQuery} placeholder="Номер или собственик" />
         <BuildingFilter value={building} onChange={setBuilding} />

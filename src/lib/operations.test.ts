@@ -110,6 +110,39 @@ describe('charges', () => {
     expect(() => charge()).not.toThrow()
   })
 
+  describe('a whole month', () => {
+    const waiting = (period = '2026-01') => ops.monthlyFees(service.getState(), 'b', period)
+    const month = (total: number, extra: Partial<ops.MonthInput> = {}) =>
+      run((tx) => ops.generateMonth(tx, { buildingId: 'b', period: '2026-01', dueDate: '2026-01-31', fees: [{ feeTypeId: 'f', total }, { feeTypeId: 'g', total: 1000 }], ...extra }))
+    beforeEach(() => {
+      state.feeTypes.push({ ...state.feeTypes[0]!, id: 'g', code: 'G', name: 'Фонд', category: 'repair_fund' }, { ...state.feeTypes[0]!, id: 'x', code: 'X', name: 'Ремонт', category: 'extraordinary' })
+      state.feeRules.push({ ...state.feeRules[0]!, id: 'rg', feeTypeId: 'g', calculationMethod: 'ideal_parts', amountPerIdealPart: 10 }, { ...state.feeRules[0]!, id: 'rx', feeTypeId: 'x' })
+    })
+
+    it('suggests the regular fees once a month, and not one that was taken back', () => {
+      expect(waiting().map((f) => [f.feeType.id, f.total])).toEqual([['f', 6000], ['g', 1000]])
+      month(6000)
+      expect(waiting()).toEqual([])
+      expect(waiting('2026-02')).toHaveLength(2)
+      run((tx) => ops.cancelAssessment(tx, service.getState().assessments[0]!.id, 'Грешка'))
+      expect(waiting()).toMatchObject([{ feeType: { id: 'f' }, wasCancelled: true }])
+    })
+
+    it('charges the confirmed amounts, all or nothing', () => {
+      expect(() => month(5999)).toThrow('се промениха')
+      expect(() => month(6000, { fees: [{ feeTypeId: 'f', total: 6000 }, { feeTypeId: 'f', total: 6000 }] })).toThrow('вече е начислена')
+      expect(() => month(6000, { fees: [] })).toThrow('поне една')
+      expect(service.getState().assessments).toHaveLength(0)
+      month(6000)
+      expect(ledger().debtByApartment.get('a1')).toBe(3600)
+    })
+
+    it('says why a fee cannot be calculated', () => {
+      state.feeRules[0] = { ...state.feeRules[0]!, calculationMethod: 'per_person', amountPerPerson: 100 }
+      expect(waiting()[0]).toMatchObject({ total: 0, problem: expect.stringContaining('нула') })
+    })
+  })
+
   it('turns money paid for a cancelled charge into credit', () => {
     const { id } = charge()
     pay(3000)
@@ -167,6 +200,52 @@ describe('register', () => {
     const history = service.getState().ownerships.filter((o) => o.apartmentId === id)
     expect(history.find((o) => o.ownerId === 'o1')?.endDate).toBe(today())
     expect(() => run((tx) => ops.saveApartment(tx, apartment, [{ ownerId: 'o1', share: 60 }, { ownerId: 'o2', share: 60 }], id))).toThrow('100%')
+  })
+
+  describe('ideal parts by area', () => {
+    const add = (number: string, area: number, idealParts?: number) => run((tx) => ops.saveApartment(tx, { ...apartment, number, area, idealParts }, []))
+    const fill = (all: boolean) => run((tx) => ops.fillIdealParts(tx, 'b', all))
+    const parts = () => service.getState().apartments.map((a) => a.idealParts)
+
+    it('splits exactly 100% when none are entered', () => {
+      state.apartments = []
+      for (const [number, area] of [['1', 70], ['2', 70], ['3', 70]] as const) add(number, area)
+      fill(false)
+      expect(parts()).toEqual([33.3334, 33.3333, 33.3333])
+      expect(() => fill(false)).toThrow('вече имат')
+    })
+
+    it('keeps what was entered and shares out the rest, unless all are asked for', () => {
+      state.apartments[1] = { ...state.apartments[1]!, idealParts: 10 }
+      add('3', 100)
+      add('4', 50)
+      fill(false)
+      expect(parts()).toEqual([60, 10, 20, 10])
+      fill(true)
+      expect(parts()).toEqual([20, 20, 40, 20])
+    })
+
+    it('explains when nothing is left', () => {
+      add('3', 40)
+      expect(() => fill(false)).toThrow('вече правят 100%')
+      expect(() => fill(true)).not.toThrow()
+    })
+
+    it('stops fees and meetings that need them', () => {
+      add('3', 40)
+      const split = (by: ops.Distribution) => run((tx) => ops.generateAssessment(tx, { buildingId: 'b', feeTypeId: 'f', period: '2026-01', dueDate: '2026-01-31', split: { total: 9000, by } }))
+      expect(() => split('ideal_parts')).toThrow('ап. 3')
+      expect(() => split('area')).not.toThrow()
+      state.feeRules[0] = { ...state.feeRules[0]!, calculationMethod: 'hybrid', amountPerIdealPart: 100 }
+      expect(() => charge('2026-02')).toThrow('ап. 3')
+      const meeting = run((tx) => ops.saveMeeting(tx, { buildingId: 'b', title: 'С', meetingType: 'ordinary', scheduledAt: '2026-02-01T18:00', location: 'Ф', quorumRule: { type: 'two_thirds' }, agendaItems: [{ ...ops.emptyAgendaItem(), title: 'Т' }] }))
+      expect(() => run((tx) => ops.publishMeeting(tx, meeting.id))).toThrow('ап. 3')
+      fill(true)
+      run((tx) => ops.publishMeeting(tx, meeting.id))
+      run((tx) => ops.setAttendance(tx, meeting.id, 'a1', true))
+      add('4', 40)
+      expect(() => fill(true)).toThrow('гласува')
+    })
   })
 
   it('refuses a duplicate number and deleting records with history', () => {
@@ -233,7 +312,7 @@ describe('storage and demo data', () => {
     const state = createSampleData()
     const demo = getLedger(state)
     for (const building of state.buildings) {
-      expect(sum(state.apartments.filter((a) => a.buildingId === building.id), (a) => a.idealParts)).toBeCloseTo(100, 1)
+      expect(sum(state.apartments.filter((a) => a.buildingId === building.id), (a) => a.idealParts ?? 0)).toBeCloseTo(100, 1)
     }
     for (const value of demo.balanceByAccount.values()) expect(value).toBeGreaterThanOrEqual(0)
     for (const item of state.assessmentItems) expect(itemDue(demo, item)).toBeGreaterThanOrEqual(0)

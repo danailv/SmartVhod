@@ -34,7 +34,7 @@ const optional = <T extends z.ZodType>(type: T) => type.optional()
 const building = object({ name: required, address: required, city: required, postalCode: line, totalFloors: z.number().int().min(1).max(60), managerId: optional(id) })
 const apartment = object({
   buildingId: id, entranceId: id, number: required, floor: z.number().int().min(-5).max(60), area: z.number().positive().max(10_000),
-  idealParts: z.number().positive().max(100), roomCount: z.number().int().min(0).max(50), type: keysOf(APARTMENT_TYPE), status: keysOf(APARTMENT_STATUS),
+  idealParts: optional(z.number().positive().max(100)), roomCount: z.number().int().min(0).max(50), type: keysOf(APARTMENT_TYPE), status: keysOf(APARTMENT_STATUS),
 })
 const share = z.number().positive().max(100)
 const owner = object({
@@ -51,8 +51,10 @@ const feeRule = object({
   buildingId: id, feeTypeId: id, calculationMethod: keysOf(CALCULATION), isActive: flag,
   fixedAmount: cents, amountPerPerson: cents, amountPerIdealPart: cents, amountPerSqm: cents,
 })
+const period = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+const month = object({ buildingId: id, period, dueDate: day, fees: z.array(z.object({ feeTypeId: id, total: cents })).min(1).max(100) })
 const assessment = object({
-  buildingId: id, feeTypeId: id, period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), dueDate: day, split: optional(z.object({ total: cents, by: keysOf(DISTRIBUTION) })),
+  buildingId: id, feeTypeId: id, period, dueDate: day, split: optional(z.object({ total: cents, by: keysOf(DISTRIBUTION) })),
 })
 const payment = object({
   apartmentId: id, payerName: required, amount: cents, paymentDate: day, paymentMethod: keysOf(PAYMENT_METHOD), reference: optional(line), cashAccountId: id,
@@ -111,6 +113,7 @@ export const OPERATIONS = {
   }),
   saveApartment: entry({ allowed: editor('apartments'), args: z.tuple([apartment, z.array(z.object({ ownerId: id, share })).max(50), optional(id)]), run: ops.saveApartment }),
   deleteApartment: entry({ allowed: editor('apartments'), args: z.tuple([id]), run: ops.deleteApartment }),
+  fillIdealParts: entry({ allowed: editor('apartments'), args: z.tuple([id, flag]), run: ops.fillIdealParts }),
   saveOwner: entry({ allowed: editor('owners'), args: z.tuple([owner, z.array(ownership).max(200), optional(id)]), run: ops.saveOwner }),
   deleteOwner: entry({ allowed: editor('owners'), args: z.tuple([id]), run: ops.deleteOwner }),
   saveResident: entry({ allowed: editor('residents'), args: z.tuple([resident, optional(id)]), run: ops.saveResident }),
@@ -121,6 +124,7 @@ export const OPERATIONS = {
   saveFeeRule: entry({ allowed: editor('fees'), args: z.tuple([feeRule, optional(id)]), run: ops.saveFeeRule }),
   deleteFeeRule: entry({ allowed: editor('fees'), args: z.tuple([id]), run: ops.deleteFeeRule }),
   generateAssessment: entry({ allowed: editor('assessments'), args: z.tuple([assessment]), run: ops.generateAssessment }),
+  generateMonth: entry({ allowed: editor('assessments'), args: z.tuple([month]), run: ops.generateMonth }),
   cancelAssessment: entry({ allowed: editor('assessments'), args: z.tuple([id, long]), run: ops.cancelAssessment }),
   registerPayment: entry({ allowed: editor('payments'), args: z.tuple([payment]), run: ops.registerPayment }),
   stornoPayment: entry({ allowed: editor('payments'), args: z.tuple([id, long]), run: ops.stornoPayment }),

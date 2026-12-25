@@ -25,6 +25,7 @@ const Fees = page(() => import('./pages/Fees'), 'Fees')
 const FeeForm = page(() => import('./pages/FeeForm'), 'FeeForm')
 const Assessments = page(() => import('./pages/Assessments'), 'Assessments')
 const AssessmentDetail = page(() => import('./pages/AssessmentDetail'), 'AssessmentDetail')
+const MonthForm = page(() => import('./pages/MonthForm'), 'MonthForm')
 const AssessmentForm = page(() => import('./pages/AssessmentForm'), 'AssessmentForm')
 const Payments = page(() => import('./pages/Payments'), 'Payments')
 const PaymentDetail = page(() => import('./pages/PaymentDetail'), 'PaymentDetail')
@@ -48,6 +49,7 @@ const Settings = page(() => import('./pages/Settings'), 'Settings')
 const Users = page(() => import('./pages/Users'), 'Users')
 const Audit = page(() => import('./pages/Audit'), 'Audit')
 const SignUp = page(() => import('./pages/SignUp'), 'SignUp')
+const FinishSignUp = page(() => import('./pages/SignUp'), 'FinishSignUp')
 const FirstPassword = page(() => import('./pages/Welcome'), 'FirstPassword')
 const Setup = page(() => import('./pages/Welcome'), 'Setup')
 const Finances = page(() => import('./pages/Finances'), 'Finances')
@@ -63,6 +65,7 @@ function SignedIn({ children }: { children: ReactNode }) {
   const { session, user } = useAuth()
   if (session.status === 'loading') return <FullPageSpinner />
   if (session.status === 'signedOut') return <Navigate to="/login" replace />
+  if (session.status === 'newcomer') return <Suspense fallback={<FullPageSpinner />}><FinishSignUp /></Suspense>
   if (session.status === 'error' || !user) return <AccountProblem message={session.status === 'error' ? session.message : 'Профилът не е намерен.'} />
   if (user.request) return <WaitingForApproval name={user.name} />
   if (user.mustChangePassword) return <Suspense fallback={<FullPageSpinner />}><FirstPassword /></Suspense>
@@ -140,6 +143,7 @@ const router = createHashRouter([
       edit('fees/:id/edit', 'fees', <FeeForm />),
       view('assessments', 'assessments', <Assessments />),
       edit('assessments/new', 'assessments', <AssessmentForm />),
+      edit('assessments/month', 'assessments', <MonthForm />),
       view('assessments/:id', 'assessments', <AssessmentDetail />),
       view('payments', 'payments', <Payments />),
       edit('payments/new', 'payments', <PaymentForm />),

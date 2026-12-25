@@ -49,7 +49,7 @@ export function Users() {
         <Card>
           <CardHeader>
             <CardTitle>Чакат одобрение ({waiting.length})</CardTitle>
-            <p className="text-sm text-muted-foreground">Имейлът не е проверен. Уверете се, че заявката е от самия човек, преди да я одобрите.</p>
+            <p className="text-sm text-muted-foreground">Уверете се, че заявката е от самия човек, преди да я одобрите.</p>
           </CardHeader>
           <CardContent><ul className="divide-y text-sm">
             {waiting.map((u) => (
@@ -57,6 +57,7 @@ export function Users() {
                 <div className="min-w-0">
                   <span className="font-medium">{u.name}</span>, {ROLE[u.role].toLowerCase()}, ап. {u.request?.apartment}
                   <span className="block break-words text-xs text-muted-foreground">{[u.email, u.phone, formatDate(u.createdAt)].filter(Boolean).join(', ')}</span>
+                  <span className="block text-xs text-muted-foreground">{u.request?.emailConfirmed ? 'Имейлът е потвърден от Google.' : 'Имейлът не е проверен.'}</span>
                 </div>
                 <div className="flex shrink-0 gap-2">
                   <Button size="sm" onClick={() => setEditing(u)} aria-label={`Одобри ${u.name}`}>Одобри</Button>

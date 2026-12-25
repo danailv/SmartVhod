@@ -16,6 +16,7 @@ export const period = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Избере�
 /** Inputs hold text; the form gets a number. */
 export const number = (min: number, max: number, message = `Въведете число от ${min} до ${max}`) =>
   z.coerce.number({ error: message }).min(min, message).max(max, message)
+export const optionalNumber = (min: number, max: number, message?: string) => z.union([z.literal('').transform(() => undefined), number(min, max, message)])
 export const integer = (min: number, max: number) => number(min, max).int('Въведете цяло число')
 
 /** Typed in euros, stored in cents */

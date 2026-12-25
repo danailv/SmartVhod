@@ -39,6 +39,7 @@ function format(formatter, value) {
 /** '2026-01' to 'януари 2026 г.' */
 const formatPeriod = (period) => format(periodFormat, `${period}-01`);
 function formatPercent(value, digits = 2) {
+	if (value === void 0) return "—";
 	return `${value.toLocaleString("bg-BG", {
 		minimumFractionDigits: 0,
 		maximumFractionDigits: digits
@@ -78,6 +79,7 @@ function splitAmount(amount, weights) {
 	}
 	return parts;
 }
+const byNumber = (a, b) => a.number.localeCompare(b.number, "bg", { numeric: true });
 // src/lib/selectors.ts
 const cache = /* @__PURE__ */ new WeakMap();
 const add = (map, key, value) => map.set(key, (map.get(key) ?? 0) + value);
@@ -264,6 +266,50 @@ function saveApartment(tx, data, owners, id) {
 	}, before && changes(before, apartment));
 	return apartment;
 }
+/** Ideal parts are kept to four decimals, so 100% is a million of these steps */
+const PART_STEPS = 1e4;
+/**
+* Ideal parts by area. What is still free of the 100% goes to the apartments without a value,
+* or with `all` everything is calculated again. Also used for the preview.
+*/
+function calculateIdealParts(state, buildingId, all) {
+	const apartments = state.apartments.filter((a) => a.buildingId === buildingId);
+	const targets = apartments.filter((a) => all || a.idealParts === void 0);
+	if (targets.length === 0) throw new Error("Всички апартаменти вече имат идеални части.");
+	const taken = all ? 0 : sum(apartments, (a) => a.idealParts ?? 0);
+	const free = Math.round((100 - taken) * PART_STEPS);
+	if (free < targets.length) throw new Error(`Въведените идеални части вече правят ${formatPercent(taken)} и за останалите апартаменти не остава нищо. Преизчислете всички.`);
+	const steps = splitAmount(free, targets.map((a) => a.area));
+	return targets.map((apartment, i) => ({
+		apartment,
+		idealParts: (steps[i] ?? 0) / PART_STEPS
+	}));
+}
+function fillIdealParts(tx, buildingId, all) {
+	const building = tx.get("buildings", buildingId);
+	const changed = calculateIdealParts(tx.state, buildingId, all).filter(({ apartment, idealParts }) => apartment.idealParts !== idealParts);
+	if (tx.state.meetings.some((m) => m.buildingId === buildingId && isVotingOpen(m) && m.attendance.some((a) => changed.some((c) => c.apartment.id === a.apartmentId)))) throw new Error("В момента се гласува на общо събрание. Преизчислете идеалните части, след като приключи.");
+	for (const { apartment, idealParts } of changed) tx.update("apartments", apartment.id, { idealParts });
+	tx.log("update", "apartments", {
+		id: buildingId,
+		name: `Идеални части по площ, ${building.name}`,
+		buildingId
+	}, {
+		oldValues: Object.fromEntries(changed.map(({ apartment }) => [apartment.number, apartment.idealParts ?? null])),
+		newValues: Object.fromEntries(changed.map(({ apartment, idealParts }) => [apartment.number, idealParts]))
+	});
+}
+/** Sums and votes that go by ideal parts would be wrong if some apartments have none */
+function requireIdealParts(apartments) {
+	const missing = apartments.filter((a) => a.idealParts === void 0).sort(byNumber);
+	if (missing.length === 0) return;
+	const names = missing.slice(0, 5).map((a) => a.number).join(", ");
+	throw new Error(`Няма идеални части за ап. ${names}${missing.length > 5 ? ` и още ${missing.length - 5}` : ""}. Въведете ги или ги изчислете в „Апартаменти“.`);
+}
+const partsOf = (apartment) => {
+	requireIdealParts([apartment]);
+	return apartment.idealParts;
+};
 function deleteApartment(tx, id) {
 	const apartment = tx.get("apartments", id);
 	if (tx.state.assessmentItems.some((i) => i.apartmentId === id) || tx.state.payments.some((p) => p.apartmentId === id)) throw new Error("Апартаментът има финансова история и не може да бъде изтрит.");
@@ -349,7 +395,7 @@ function calculateFee(method, rates, apartment, persons) {
 	const parts = {
 		fixed: rates.fixedAmount,
 		per_person: rates.amountPerPerson * persons,
-		ideal_parts: rates.amountPerIdealPart * apartment.idealParts,
+		ideal_parts: rates.amountPerIdealPart * (apartment.idealParts ?? 0),
 		area: rates.amountPerSqm * apartment.area
 	};
 	return Math.round(method === "hybrid" ? parts.fixed + parts.per_person + parts.ideal_parts + parts.area : parts[method]);
@@ -409,13 +455,15 @@ function calculateAssessment(state, input) {
 	if (input.split) {
 		requirePositive(input.split.total);
 		const by = input.split.by;
-		const weights = apartments.map((a) => by === "equal" ? 1 : by === "ideal_parts" ? a.idealParts : by === "area" ? a.area : persons(a));
+		if (by === "ideal_parts") requireIdealParts(apartments);
+		const weights = apartments.map((a) => by === "equal" ? 1 : by === "ideal_parts" ? partsOf(a) : by === "area" ? a.area : persons(a));
 		if (sum(weights, (w) => w) <= 0) throw new Error("Няма данни, по които сумата да бъде разпределена.");
 		amounts = splitAmount(input.split.total, weights);
 		formula = `${formatCurrency(input.split.total)}, разпределени ${DISTRIBUTION_TEXT[by]}`;
 	} else {
 		const rule = state.feeRules.find((r) => r.buildingId === input.buildingId && r.feeTypeId === input.feeTypeId && r.isActive);
 		if (!rule) throw new Error("Няма активно правило за тази такса в сградата. Добавете го в „Такси и правила“ или разпределете обща сума.");
+		if (rule.calculationMethod === "ideal_parts" || rule.calculationMethod === "hybrid" && rule.amountPerIdealPart > 0) requireIdealParts(apartments);
 		amounts = apartments.map((a) => calculateFee(rule.calculationMethod, rule, a, persons(a)));
 		formula = describeRates(rule.calculationMethod, rule);
 	}
@@ -458,6 +506,19 @@ function generateAssessment(tx, input) {
 		formula
 	} });
 	return assessment;
+}
+/** Charges several fees for one month. Either all of them are charged or none. */
+function generateMonth(tx, { buildingId, period, dueDate, fees }) {
+	if (fees.length === 0) throw new Error("Изберете поне една такса.");
+	for (const { feeTypeId, total } of fees) {
+		const { id } = generateAssessment(tx, {
+			buildingId,
+			feeTypeId,
+			period,
+			dueDate
+		});
+		if (sum(tx.state.assessmentItems.filter((i) => i.assessmentId === id), (i) => i.amount) !== total) throw new Error(`Сумите за „${tx.get("feeTypes", feeTypeId).name}“ се промениха междувременно. Прегледайте ги и опитайте отново.`);
+	}
 }
 /** Takes the charges back. What was already paid for them becomes credit. */
 function cancelAssessment(tx, id, reason) {
@@ -784,6 +845,7 @@ function saveMeeting(tx, input, id) {
 function publishMeeting(tx, id) {
 	const meeting = tx.get("meetings", id);
 	if (meeting.status !== "draft") throw new Error("Събранието вече е обявено.");
+	requireIdealParts(tx.state.apartments.filter((a) => a.buildingId === meeting.buildingId));
 	tx.update("meetings", id, { status: "published" });
 	tx.insert("announcements", {
 		buildingId: meeting.buildingId,
@@ -827,7 +889,7 @@ function setAttendance(tx, meetingId, apartmentId, present, proxyName) {
 	const others = meeting.attendance.filter((a) => a.apartmentId !== apartmentId);
 	const entry = {
 		apartmentId,
-		idealParts: apartment.idealParts,
+		idealParts: partsOf(apartment),
 		proxyName: proxyName?.trim() || void 0,
 		online: previous?.online
 	};
@@ -846,7 +908,7 @@ function castVote(tx, meetingId, agendaItemId, apartmentId, choice) {
 		if (!ownerId || !ownerApartments(tx.state, ownerId).some((a) => a.id === apartmentId)) throw new Error("Можете да гласувате само за собствените си имоти.");
 		if (!meeting.attendance.some((a) => a.apartmentId === apartmentId)) tx.update("meetings", meetingId, { attendance: [...meeting.attendance, {
 			apartmentId,
-			idealParts: apartment.idealParts,
+			idealParts: partsOf(apartment),
 			online: true
 		}] });
 	} else if (role === "property_manager" || role === "system_admin") {
@@ -857,7 +919,7 @@ function castVote(tx, meetingId, agendaItemId, apartmentId, choice) {
 		meetingId,
 		agendaItemId,
 		apartmentId,
-		idealParts: apartment.idealParts,
+		idealParts: partsOf(apartment),
 		choice,
 		castBy: tx.actor.name
 	};
@@ -1017,7 +1079,7 @@ function saveUser(tx, data, id) {
 const MAX_REQUESTS = 50;
 /** Someone signed up on their own. The administrator decides who they are. */
 function requestAccess(tx, data) {
-	const { role, apartment, ...person } = data;
+	const { role, apartment, emailConfirmed, ...person } = data;
 	const email = person.email.trim().toLowerCase();
 	if (tx.state.users.some((u) => u.email === email)) throw new Error("Вече има потребител с този имейл.");
 	if (tx.state.users.filter((u) => u.request).length >= MAX_REQUESTS) throw new Error("Има твърде много чакащи заявки. Обърнете се към администратора.");
@@ -1029,7 +1091,8 @@ function requestAccess(tx, data) {
 		isActive: false,
 		request: {
 			role,
-			apartment
+			apartment,
+			emailConfirmed
 		}
 	});
 	tx.log("create", "users", user, { newValues: { request: "заявка за достъп" } });
@@ -1689,7 +1752,7 @@ const apartment = object({
 	number: required,
 	floor: z.number().int().min(-5).max(60),
 	area: z.number().positive().max(1e4),
-	idealParts: z.number().positive().max(100),
+	idealParts: optional(z.number().positive().max(100)),
 	roomCount: z.number().int().min(0).max(50),
 	type: keysOf(APARTMENT_TYPE),
 	status: keysOf(APARTMENT_STATUS)
@@ -1745,10 +1808,20 @@ const feeRule = object({
 	amountPerIdealPart: cents,
 	amountPerSqm: cents
 });
+const period = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
+const month = object({
+	buildingId: id$1,
+	period,
+	dueDate: day,
+	fees: z.array(z.object({
+		feeTypeId: id$1,
+		total: cents
+	})).min(1).max(100)
+});
 const assessment = object({
 	buildingId: id$1,
 	feeTypeId: id$1,
-	period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+	period,
 	dueDate: day,
 	split: optional(z.object({
 		total: cents,
@@ -1912,6 +1985,11 @@ const OPERATIONS = {
 		args: z.tuple([id$1]),
 		run: deleteApartment
 	}),
+	fillIdealParts: entry({
+		allowed: editor("apartments"),
+		args: z.tuple([id$1, flag]),
+		run: fillIdealParts
+	}),
 	saveOwner: entry({
 		allowed: editor("owners"),
 		args: z.tuple([
@@ -1960,6 +2038,11 @@ const OPERATIONS = {
 		allowed: editor("assessments"),
 		args: z.tuple([assessment]),
 		run: generateAssessment
+	}),
+	generateMonth: entry({
+		allowed: editor("assessments"),
+		args: z.tuple([month]),
+		run: generateMonth
 	}),
 	cancelAssessment: entry({
 		allowed: editor("assessments"),
@@ -2147,6 +2230,10 @@ const request = z.discriminatedUnion("action", [
 		signedIn: z.boolean().optional()
 	}),
 	z.object({
+		action: z.literal("requestAccess"),
+		data: accessRequest
+	}),
+	z.object({
 		action: z.literal("call"),
 		name: z.enum(Object.keys(OPERATIONS)),
 		args: z.array(z.unknown())
@@ -2186,7 +2273,7 @@ const request = z.discriminatedUnion("action", [
 	}),
 	z.object({
 		action: z.literal("changePassword"),
-		current: z.string().max(200),
+		current: z.string().max(200).optional(),
 		password
 	}),
 	z.object({ action: z.literal("exportData") }),
@@ -2251,7 +2338,22 @@ async function handle(backend, token, body) {
 	const input = parsed.data;
 	let snapshot = await backend.load();
 	if (snapshot.state.users.length === 0) snapshot = await createFirstAdmin(backend, login);
-	if (!snapshot.state.users.some((u) => u.authId === login.id)) snapshot = await addRequest(backend, login, snapshot);
+	const known = snapshot.state.users.find((u) => u.authId === login.id);
+	if ((!known || known.request) && login.ways > 1) {
+		await removeLogin(backend, login, snapshot);
+		throw new ApiError(403, "С този имейл вече имаше неодобрена заявка. Изтрихме я, за да е сигурно, че профилът е само ваш. Влезте отново с Google.");
+	}
+	if (!known) {
+		const details = accessRequest.safeParse(input.action === "requestAccess" ? input.data : login.signUp);
+		if (details.success) snapshot = await addRequest(backend, login, details.data, snapshot);
+		else if (input.action === "load") return {
+			version: snapshot.version,
+			newcomer: {
+				email: login.email,
+				name: googleName.parse(login.signUp).name
+			}
+		};
+	}
 	const currentUser = (state) => {
 		const user = state.users.find((u) => u.authId === login.id);
 		if (!user) throw new ApiError(403, "Вашият профил още не е добавен към сградата. Обърнете се към администратора.");
@@ -2295,12 +2397,16 @@ async function handle(backend, token, body) {
 			version: snapshot.version,
 			userId: user.id,
 			state,
-			value
+			value,
+			login: {
+				google: login.google,
+				hasPassword: login.hasPassword
+			}
 		};
 	};
 	const user = currentUser(snapshot.state);
 	if (user.request) {
-		if (input.action !== "load") throw new ApiError(403, "Заявката ви още не е одобрена.");
+		if (input.action !== "load" && input.action !== "requestAccess") throw new ApiError(403, "Заявката ви още не е одобрена.");
 		return reply();
 	}
 	if (user.mustChangePassword && input.action !== "load" && input.action !== "changePassword") throw new ApiError(403, "Първо сменете временната си парола.");
@@ -2308,6 +2414,7 @@ async function handle(backend, token, body) {
 		case "load":
 			if (input.signedIn) await change((tx, me) => tx.log("login", "session", me));
 			return reply();
+		case "requestAccess": return reply();
 		case "call": {
 			const operation = OPERATIONS[input.name];
 			const args = operation.args.safeParse(input.args.map((arg) => arg ?? void 0));
@@ -2414,8 +2521,8 @@ async function handle(backend, token, body) {
 			return reply();
 		}
 		case "changePassword":
-			if (!await backend.checkPassword(login.email, input.current)) throw new ApiError(400, "Сегашната парола е грешна.");
-			if (input.current === input.password) throw new ApiError(400, "Новата парола трябва да е различна.");
+			if (!(user.mustChangePassword && login.google) && !await backend.checkPassword(login.email, input.current ?? "")) throw new ApiError(400, "Сегашната парола е грешна.");
+			if (input.current === void 0 ? await backend.checkPassword(login.email, input.password) : input.current === input.password) throw new ApiError(400, "Новата парола трябва да е различна.");
 			await backend.updateLogin(login.id, { password: input.password });
 			await change((tx, me) => {
 				const changed = tx.update("users", me.id, { mustChangePassword: void 0 });
@@ -2485,21 +2592,35 @@ async function createFirstAdmin(backend, login) {
 	}
 	return backend.load();
 }
-/** Someone who signed up on the site is put on the list for approval the first time they come in. */
-async function addRequest(backend, login, snapshot) {
-	const details = accessRequest.safeParse(login.signUp);
-	if (!details.success) return snapshot;
+const googleName = z.object({ name: z.string().trim().max(200).catch("") }).catch({ name: "" });
+/** Deletes a login that was never approved, together with its request. */
+async function removeLogin(backend, login, snapshot) {
+	for (let attempt = 0; attempt < 8; attempt++) {
+		const user = snapshot.state.users.find((u) => u.authId === login.id);
+		if (user && !user.request) throw new ApiError(409, "Заявката току-що беше обработена. Опитайте отново.");
+		const next = user && applyOperation(snapshot.state, user, (tx) => {
+			tx.remove("users", user.id);
+			tx.log("delete", "users", user, { oldValues: { request: "заменена с вход през Google" } });
+		}).state;
+		if (!next || await backend.commit(snapshot.version, difference(snapshot.state, next))) return backend.deleteLogin(login.id);
+		snapshot = await backend.load();
+	}
+	throw new ApiError(409, "В момента много хора записват едновременно. Опитайте отново.");
+}
+/** Whoever signs up is put on the list for approval. */
+async function addRequest(backend, login, details, snapshot) {
 	for (let attempt = 0; attempt < 8; attempt++) {
 		if (snapshot.state.users.some((u) => u.authId === login.id)) return snapshot;
 		const actor = {
 			id: login.id,
-			name: details.data.name,
-			role: details.data.role
+			name: details.name,
+			role: details.role
 		};
 		const next = applyOperation(snapshot.state, actor, (tx) => requestAccess(tx, {
-			...details.data,
+			...details,
 			email: login.email,
-			authId: login.id
+			authId: login.id,
+			emailConfirmed: login.google
 		})).state;
 		if (await backend.commit(snapshot.version, difference(snapshot.state, next))) return {
 			version: snapshot.version + 1,
@@ -2596,12 +2717,17 @@ function supabaseBackend(url, key) {
 			const response = await send("GET", "/auth/v1/user", void 0, { Authorization: `Bearer ${token}` });
 			if (response.status === 401 || response.status === 403) return void 0;
 			if (!response.ok) throw new SupabaseError(`identify: ${response.status} ${await response.text()}`);
-			const { id, email, user_metadata: signUp } = await response.json();
-			return id && email ? {
+			const { id, email, user_metadata: signUp, identities } = await response.json();
+			if (!id || !email) return void 0;
+			const ways = identities ?? [];
+			return {
 				id,
 				email,
-				signUp
-			} : void 0;
+				signUp,
+				ways: ways.length,
+				google: ways.some((w) => w.provider === "google" && w.identity_data?.email_verified === true && w.identity_data.email?.toLowerCase() === email.toLowerCase()),
+				hasPassword: ways.some((w) => w.provider === "email")
+			};
 		},
 		countLogins: async () => (await call("GET", "/auth/v1/admin/users?page=1&per_page=2")).users.length,
 		createLogin: async (email, password) => (await loginChange("POST", "/auth/v1/admin/users", {
