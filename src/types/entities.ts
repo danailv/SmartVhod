@@ -42,23 +42,16 @@ export interface Building extends Base {
   managerId?: string
 }
 
-export interface Entrance extends Base {
-  buildingId: string
-  name: string
-}
-
 export type ApartmentType = 'residential' | 'commercial' | 'office' | 'garage' | 'storage'
 export type ApartmentStatus = 'occupied' | 'vacant' | 'renovation'
 
 export interface Apartment extends Base {
   buildingId: string
-  entranceId: string
   number: string
   floor: number
   area: number
   /** Percent of the building's common parts, e.g. 3.3838. Empty until someone enters or calculates it. */
   idealParts?: number
-  roomCount: number
   type: ApartmentType
   status: ApartmentStatus
 }
@@ -240,6 +233,23 @@ export interface Expense extends Base {
   status: 'pending' | 'paid' | 'cancelled'
   paidAt?: string
   cancelReason?: string
+  /** The monthly expense it belongs to */
+  recurringId?: string
+}
+
+/** An expense entered once and added again every month. Removing it keeps the expenses it has already added. */
+export interface RecurringExpense extends Base {
+  buildingId: string
+  supplierId?: string
+  cashAccountId: string
+  amount: number
+  vatAmount: number
+  category: ExpenseCategory
+  description: string
+  /** Day of the month until which it has to be paid */
+  dueDay?: number
+  /** The next month to add, e.g. '2026-02' */
+  nextPeriod: string
 }
 
 export interface Supplier extends Base {
@@ -406,7 +416,6 @@ export interface AuditLog extends Base {
 export interface AppState {
   users: User[]
   buildings: Building[]
-  entrances: Entrance[]
   apartments: Apartment[]
   owners: Owner[]
   ownerships: Ownership[]
@@ -419,6 +428,7 @@ export interface AppState {
   cashAccounts: CashAccount[]
   transactions: Transaction[]
   expenses: Expense[]
+  recurringExpenses: RecurringExpense[]
   suppliers: Supplier[]
   targetFunds: TargetFund[]
   meetings: Meeting[]

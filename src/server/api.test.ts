@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSampleData } from '../lib/sample-data'
 import { getLedger } from '../lib/selectors'
 import { emptyState } from '../lib/tx'
@@ -285,9 +285,9 @@ describe('what each person can change', () => {
 
   it('allows one building with any number of apartments', async () => {
     const { id: _id, createdAt: _c, updatedAt: _u, ...building } = db.state().buildings[0]!
-    await expect(call(token.system_admin, 'saveBuilding', { ...building, managerId: undefined }, [{ name: 'А' }])).rejects.toThrow('вече')
+    await expect(call(token.system_admin, 'saveBuilding', { ...building, managerId: undefined })).rejects.toThrow('вече')
     for (let n = 100; n < 103; n++) {
-      await call(token.system_admin, 'saveApartment', { buildingId: 'bld-1', entranceId: 'ent-1', number: String(n), floor: 1, area: 50, idealParts: 1, roomCount: 1, type: 'residential', status: 'vacant' }, [])
+      await call(token.system_admin, 'saveApartment', { buildingId: 'bld-1', number: String(n), floor: 1, area: 50, idealParts: 1, type: 'residential', status: 'vacant' }, [])
     }
     expect(db.state().apartments).toHaveLength(35)
   })
@@ -302,6 +302,41 @@ describe('several people at once', () => {
     expect(payments).toHaveLength(count + 3)
     expect(new Set(payments.map((p) => p.number)).size).toBe(count + 3)
     expect(getLedger(db.state()).balanceByAccount.get('acc-1')).toBe(before + 3000)
+  })
+})
+
+describe('monthly expenses', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('are added by whoever opens the app first, once, and named after the system', async () => {
+    const { recurringExpenses, expenses } = db.state()
+    const count = expenses.length, monthly = recurringExpenses.length
+    expect(monthly).toBeGreaterThan(0)
+    const [year, month] = recurringExpenses[0]!.nextPeriod.split('-').map(Number)
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(Date.UTC(year!, month! - 1, 2)) })
+    const seen = await Promise.all([token.owner, token.cashier, token.auditor].map((who) => view(who)))
+    expect(db.state().expenses).toHaveLength(count + monthly)
+    for (const state of seen) expect(state.expenses).toHaveLength(count + monthly)
+    expect(db.state().auditLogs.filter((l) => l.userId === 'system' && l.entityType === 'expenses')).toHaveLength(monthly)
+    expect(seen[0]!.recurringExpenses).toHaveLength(0)
+    expect(seen[1]!.recurringExpenses).toHaveLength(monthly)
+  })
+
+  it('are managed and paid only by people who work with expenses', async () => {
+    const id = db.state().recurringExpenses[0]!.id
+    for (const who of [token.owner, token.auditor]) {
+      await expect(call(who, 'stopRecurring', id)).rejects.toMatchObject({ status: 403 })
+      await expect(call(who, 'payExpenses', ['exp-1'], 1)).rejects.toMatchObject({ status: 403 })
+    }
+    await call(token.cashier, 'stopRecurring', id)
+    expect(db.state().recurringExpenses.some((r) => r.id === id)).toBe(false)
+  })
+
+  it('may be missing from an older backup', async () => {
+    const { recurringExpenses: _, ...old } = createSampleData()
+    await ask(token.system_admin, { action: 'replaceData', state: { ...old, entrances: [{ id: 'ent-1' }] } })
+    expect(db.state().recurringExpenses).toEqual([])
+    expect(db.state().expenses.length).toBeGreaterThan(0)
   })
 })
 

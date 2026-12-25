@@ -1,10 +1,10 @@
 import type {
-  AgendaItem, Apartment, Assessment, AssessmentItem, Attendance, CalculationMethod, CashAccount, ComplaintStatus,
-  Expense, FeeRates, FeeType, Meeting, NewRow, Ownership, Payment, PaymentAllocation, User, VoteChoice,
+  AgendaItem, Apartment, AppState, Assessment, AssessmentItem, Attendance, CalculationMethod, CashAccount, ComplaintStatus,
+  Expense, FeeRates, FeeType, Meeting, NewRow, Ownership, Payment, PaymentAllocation, RecurringExpense, User, VoteChoice,
 } from '../types/entities'
 import type { Tx } from './tx'
 import { apartmentResidents, currentOwnerships, getLedger, itemDue, ownerApartments, ownerName, quorum, voteResult } from './selectors'
-import { byNumber, formatCurrency, formatPercent, formatPeriod, generateId, splitAmount, sum, today } from './utils'
+import { byNumber, currentPeriod, endOfPeriod, formatCurrency, formatPercent, formatPeriod, generateId, nextPeriod, splitAmount, sum, today } from './utils'
 
 /**
  * Every change to the data goes through one of these functions. They run on the server (src/server/api.ts).
@@ -37,26 +37,9 @@ function requirePositive(amount: number) {
 
 // ─── Buildings ───────────────────────────────────────────────────────────────
 
-export function saveBuilding(tx: Tx, data: NewRow<'buildings'>, entrances: { id?: string; name: string }[], id?: string) {
-  const names = entrances.map((e) => e.name.trim())
-  if (names.length === 0 || names.some((n) => !n)) throw new Error('Добавете поне един вход с име.')
-  if (new Set(names).size !== names.length) throw new Error('Имената на входовете трябва да са различни.')
-
+export function saveBuilding(tx: Tx, data: NewRow<'buildings'>, id?: string) {
   const before = id ? tx.get('buildings', id) : undefined
   const building = id ? tx.update('buildings', id, data) : tx.insert('buildings', data)
-
-  const kept = new Set(entrances.map((e) => e.id))
-  for (const entrance of tx.state.entrances.filter((e) => e.buildingId === building.id && !kept.has(e.id))) {
-    if (tx.state.apartments.some((a) => a.entranceId === entrance.id)) {
-      throw new Error(`Вход „${entrance.name}“ има апартаменти и не може да бъде премахнат.`)
-    }
-    tx.remove('entrances', entrance.id)
-  }
-  for (const entrance of entrances) {
-    const row = { buildingId: building.id, name: entrance.name.trim() }
-    if (entrance.id) tx.update('entrances', entrance.id, row)
-    else tx.insert('entrances', row)
-  }
 
   // Whoever creates or is put in charge of a building needs access to it
   for (const userId of new Set([data.managerId, before ? undefined : tx.actor.id])) {
@@ -77,7 +60,7 @@ export function deleteBuilding(tx: Tx, id: string) {
     tx.state.cashAccounts.some((a) => a.buildingId === id) ||
     tx.state.meetings.some((m) => m.buildingId === id)
   if (inUse) throw new Error('Сградата има апартаменти, каси или събрания и не може да бъде изтрита.')
-  for (const key of ['entrances', 'feeRules', 'announcements', 'complaints', 'documents'] as const) {
+  for (const key of ['feeRules', 'announcements', 'complaints', 'documents'] as const) {
     for (const row of tx.state[key].filter((r) => r.buildingId === id)) tx.remove(key, row.id)
   }
   for (const user of tx.state.users.filter((u) => u.buildingIds.includes(id))) {
@@ -107,7 +90,6 @@ export function saveApartment(tx: Tx, data: NewRow<'apartments'>, owners: OwnerS
   if (tx.state.apartments.some((a) => a.buildingId === data.buildingId && a.number === data.number && a.id !== id)) {
     throw new Error(`В тази сграда вече има апартамент ${data.number}.`)
   }
-  if (tx.find('entrances', data.entranceId)?.buildingId !== data.buildingId) throw new Error('Изберете вход от същата сграда.')
   if (new Set(owners.map((o) => o.ownerId)).size !== owners.length) throw new Error('Един собственик е добавен два пъти.')
 
   const before = id ? tx.get('apartments', id) : undefined
@@ -552,12 +534,17 @@ export function stornoPayment(tx: Tx, id: string, reason: string) {
 
 // ─── Expenses ────────────────────────────────────────────────────────────────
 
-export type ExpenseInput = Omit<NewRow<'expenses'>, 'number' | 'status' | 'totalAmount' | 'paidAt' | 'cancelReason'>
+export type ExpenseInput = Omit<NewRow<'expenses'>, 'number' | 'status' | 'totalAmount' | 'paidAt' | 'cancelReason' | 'recurringId'>
 
-export function saveExpense(tx: Tx, input: ExpenseInput, id?: string): Expense {
+function checkExpense(tx: Tx, input: Pick<Expense, 'amount' | 'vatAmount' | 'cashAccountId' | 'buildingId'>) {
   requirePositive(input.amount)
   if (input.vatAmount < 0) throw new Error('ДДС не може да е отрицателно.')
   requireAccount(tx, input.cashAccountId, input.buildingId)
+}
+
+/** @param monthly also add it again every month from now on */
+export function saveExpense(tx: Tx, input: ExpenseInput, id?: string, monthly = false): Expense {
+  checkExpense(tx, input)
   const data = { ...input, totalAmount: input.amount + input.vatAmount }
   const before = id ? tx.get('expenses', id) : undefined
   if (before && before.status !== 'pending') throw new Error('Само неплатен разход може да се редактира.')
@@ -566,7 +553,82 @@ export function saveExpense(tx: Tx, input: ExpenseInput, id?: string): Expense {
     : tx.insert('expenses', { ...data, number: nextNumber(tx.state.expenses, 'РЗ'), status: 'pending' })
   tx.log(before ? 'update' : 'create', 'expenses', { id: expense.id, name: `${expense.number}, ${expense.description}`, buildingId: expense.buildingId },
     before ? changes(before, expense) : { newValues: { total: expense.totalAmount } })
+  if (monthly) repeatExpense(tx, expense.id)
   return expense
+}
+
+/** The first month a repeated expense is added for. Months that have already passed are not filled in. */
+export function firstRepeat(expense: Pick<Expense, 'date'>): string {
+  const following = nextPeriod(expense.date.slice(0, 7))
+  return following > currentPeriod() ? following : currentPeriod()
+}
+
+/** Adds the same expense again every month */
+export function repeatExpense(tx: Tx, id: string): RecurringExpense {
+  const expense = tx.get('expenses', id)
+  if (expense.status === 'cancelled') throw new Error('Анулиран разход не може да се повтаря.')
+  if (tx.find('recurringExpenses', expense.recurringId)) throw new Error('Разходът вече се повтаря всеки месец.')
+  const { buildingId, supplierId, cashAccountId, amount, vatAmount, category, description, dueDate } = expense
+  const recurring = tx.insert('recurringExpenses', {
+    buildingId, supplierId, cashAccountId, amount, vatAmount, category, description,
+    dueDay: dueDate ? Number(dueDate.slice(8, 10)) : undefined, nextPeriod: firstRepeat(expense),
+  })
+  tx.update('expenses', id, { recurringId: recurring.id })
+  tx.log('create', 'recurringExpenses', { id: recurring.id, name: description, buildingId }, { newValues: { total: amount + vatAmount } })
+  addMonthlyExpenses(tx)
+  return recurring
+}
+
+/** Changes what is added from now on. Expenses that are already in the list stay as they are. */
+export function saveRecurring(tx: Tx, input: Omit<NewRow<'recurringExpenses'>, 'nextPeriod'>, id: string): RecurringExpense {
+  checkExpense(tx, input)
+  const before = tx.get('recurringExpenses', id)
+  const recurring = tx.update('recurringExpenses', id, input)
+  tx.log('update', 'recurringExpenses', { id, name: recurring.description, buildingId: recurring.buildingId }, changes(before, recurring))
+  return recurring
+}
+
+export function stopRecurring(tx: Tx, id: string) {
+  const { description, buildingId } = tx.get('recurringExpenses', id)
+  tx.remove('recurringExpenses', id)
+  tx.log('delete', 'recurringExpenses', { id, name: description, buildingId })
+}
+
+export const hasMonthlyExpensesDue = (state: AppState) => state.recurringExpenses.some((r) => r.nextPeriod <= currentPeriod())
+
+/**
+ * Adds the monthly expenses up to this month as unpaid, also for months when nobody opened the app.
+ * It runs before every request, so it must not fail: a rule broken here would lock everyone out.
+ */
+export function addMonthlyExpenses(tx: Tx) {
+  for (const recurring of tx.state.recurringExpenses) {
+    let period = recurring.nextPeriod
+    if (period > currentPeriod()) continue
+    for (; period <= currentPeriod(); period = nextPeriod(period)) {
+      const { buildingId, supplierId, cashAccountId, amount, vatAmount, category, description, dueDay } = recurring
+      const lastDay = Number(endOfPeriod(period).slice(8))
+      const expense = tx.insert('expenses', {
+        buildingId, supplierId, cashAccountId, amount, vatAmount, category, description, totalAmount: amount + vatAmount,
+        date: `${period}-01`, dueDate: dueDay ? `${period}-${String(Math.min(dueDay, lastDay)).padStart(2, '0')}` : undefined,
+        number: nextNumber(tx.state.expenses, 'РЗ'), status: 'pending', recurringId: recurring.id,
+      })
+      tx.log('create', 'expenses', { id: expense.id, name: `${expense.number}, ${description}`, buildingId }, { newValues: { total: expense.totalAmount } })
+    }
+    tx.update('recurringExpenses', recurring.id, { nextPeriod: period })
+  }
+}
+
+/** Pays several expenses at once, or none of them. `total` is what the person has seen and confirmed. */
+export function payExpenses(tx: Tx, ids: string[], total: number) {
+  const expenses = [...new Set(ids)].map((id) => tx.get('expenses', id))
+  if (expenses.some((e) => e.status !== 'pending') || sum(expenses, (e) => e.totalAmount) !== total) {
+    throw new Error('Междувременно някой е променил тези разходи. Прегледайте ги отново.')
+  }
+  for (const accountId of new Set(expenses.map((e) => e.cashAccountId))) {
+    const own = expenses.filter((e) => e.cashAccountId === accountId)
+    requireFunds(tx, requireAccount(tx, accountId, own[0]!.buildingId), sum(own, (e) => e.totalAmount))
+  }
+  for (const expense of expenses) payExpense(tx, expense.id)
 }
 
 export function payExpense(tx: Tx, id: string, date = today()) {

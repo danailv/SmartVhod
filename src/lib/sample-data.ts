@@ -3,7 +3,7 @@ import type {
   PaymentAllocation, Resident, Transaction, Vote, VoteChoice,
 } from '../types/entities'
 import { describeRates } from './operations'
-import { endOfPeriod, lastPeriods, sum, toDateString, today } from './utils'
+import { endOfPeriod, lastPeriods, nextPeriod, sum, toDateString, today } from './utils'
 
 const MONTHS = 8
 
@@ -21,20 +21,16 @@ export function createSampleData(): AppState {
   const buildings = [
     { ...base, id: 'bld-1', name: 'ЖК „Слънчев бряг“', address: 'ул. Морска 15', city: 'Варна', postalCode: '9000', totalFloors: 8, managerId: 'usr-manager' },
   ]
-  const entrances = [
-    { ...base, id: 'ent-1', buildingId: 'bld-1', name: 'Вход А' },
-    { ...base, id: 'ent-2', buildingId: 'bld-1', name: 'Вход Б' },
-  ]
 
   const layouts = [
-    { entranceId: 'ent-1', buildingId: 'bld-1', prefix: 'А', floors: 8, units: [{ area: 85, idealParts: 3.3838, roomCount: 3 }, { area: 72, idealParts: 2.8662, roomCount: 2 }] },
-    { entranceId: 'ent-2', buildingId: 'bld-1', prefix: 'Б', floors: 8, units: [{ area: 85, idealParts: 3.3838, roomCount: 3 }, { area: 72, idealParts: 2.8662, roomCount: 2 }] },
+    { buildingId: 'bld-1', prefix: 'А', floors: 8, units: [{ area: 85, idealParts: 3.3838 }, { area: 72, idealParts: 2.8662 }] },
+    { buildingId: 'bld-1', prefix: 'Б', floors: 8, units: [{ area: 85, idealParts: 3.3838 }, { area: 72, idealParts: 2.8662 }] },
   ]
   const apartments: Apartment[] = []
-  for (const { entranceId, buildingId, prefix, floors, units } of layouts) {
+  for (const { buildingId, prefix, floors, units } of layouts) {
     for (let floor = 1; floor <= floors; floor++) {
       units.forEach((unit, index) => apartments.push({
-        ...base, ...unit, id: `apt-${apartments.length + 1}`, buildingId, entranceId, number: `${prefix}-${floor}${index + 1}`, floor,
+        ...base, ...unit, id: `apt-${apartments.length + 1}`, buildingId, number: `${prefix}-${floor}${index + 1}`, floor,
         type: 'residential', status: 'occupied',
       }))
     }
@@ -149,7 +145,12 @@ export function createSampleData(): AppState {
     ['sup-2', 'utility', 'Вода за общите части', { 'bld-1': 2000 }, 18],
   ]
 
-  const addExpense = (data: Pick<Expense, 'buildingId' | 'supplierId' | 'category' | 'description' | 'amount' | 'date'>) => {
+  const recurringExpenses: AppState['recurringExpenses'] = monthlyCosts.map(([supplierId, category, description, amounts, day], index) => ({
+    ...base, id: `rec-${index + 1}`, buildingId: 'bld-1', supplierId, cashAccountId: 'acc-2', category, description,
+    amount: amounts['bld-1']!, vatAmount: Math.round(amounts['bld-1']! * 0.2), dueDay: day, nextPeriod: nextPeriod(periods.at(-1)!),
+  }))
+
+  const addExpense = (data: Pick<Expense, 'buildingId' | 'supplierId' | 'category' | 'description' | 'amount' | 'date' | 'recurringId'>) => {
     const vatAmount = Math.round(data.amount * 0.2)
     const isPaid = data.date <= today()
     const number = `РЗ-${String(expenses.length + 1).padStart(5, '0')}`
@@ -219,10 +220,10 @@ export function createSampleData(): AppState {
     })
 
     for (const buildingId of ['bld-1']) {
-      for (const [supplierId, category, description, amounts, day] of monthlyCosts) {
+      for (const [index, [supplierId, category, description, amounts, day]] of monthlyCosts.entries()) {
         // Bills change a little from month to month
         const variation = category === 'utility' ? ((monthIndex * 37) % 9) * 100 : 0
-        addExpense({ buildingId, supplierId, category, description, amount: amounts[buildingId]! + variation, date: dayOf(period, day) })
+        addExpense({ buildingId, supplierId, category, description, amount: amounts[buildingId]! + variation, date: dayOf(period, day), recurringId: `rec-${index + 1}` })
       }
       const date = dayOf(period, 20)
       if (date > today()) continue
@@ -234,7 +235,7 @@ export function createSampleData(): AppState {
       )
     }
   })
-  addExpense({ buildingId: 'bld-1', supplierId: 'sup-6', category: 'repair', description: 'Ремонт на входната врата, вход Б', amount: 28000, date: dayOf(periods[MONTHS - 3]!, 11) })
+  addExpense({ buildingId: 'bld-1', supplierId: 'sup-6', category: 'repair', description: 'Ремонт на входната врата', amount: 28000, date: dayOf(periods[MONTHS - 3]!, 11) })
 
   // ─── Meetings ──────────────────────────────────────────────────────────────
   const vote = (id: string, title: string, majority: AgendaItem['majority'] = 'half_represented'): AgendaItem => ({ id, title, type: 'vote', majority })
@@ -243,7 +244,7 @@ export function createSampleData(): AppState {
   const meetings: AppState['meetings'] = [
     {
       ...stamp(-125), id: 'mtg-1', buildingId: 'bld-1', title: `Редовно общо събрание ${pastDate.getFullYear()}`, description: 'Годишен отчет и бюджет.',
-      meetingType: 'ordinary', status: 'completed', scheduledAt: pastDate.toISOString(), location: 'Фоайе, вход А', quorumRule: { type: 'two_thirds' },
+      meetingType: 'ordinary', status: 'completed', scheduledAt: pastDate.toISOString(), location: 'Фоайето', quorumRule: { type: 'two_thirds' },
       agendaItems: [
         { id: 'agi-1', title: 'Отчет за дейността през изминалата година', type: 'info', majority: 'half_represented' },
         vote('agi-2', 'Приемане на годишния бюджет'), vote('agi-3', 'Монтиране на видеонаблюдение', 'half_total'),
@@ -257,7 +258,7 @@ export function createSampleData(): AppState {
     },
     {
       ...stamp(-5), id: 'mtg-2', buildingId: 'bld-1', title: 'Извънредно събрание: ремонт на покрива', description: 'Избор на изпълнител и начин на финансиране.',
-      meetingType: 'extraordinary', status: 'published', scheduledAt: isoDays(12, 18), location: 'Фоайе, вход А', quorumRule: { type: 'two_thirds' },
+      meetingType: 'extraordinary', status: 'published', scheduledAt: isoDays(12, 18), location: 'Фоайето', quorumRule: { type: 'two_thirds' },
       agendaItems: [
         { id: 'agi-4', title: 'Представяне на получените оферти', type: 'info', majority: 'half_represented' },
         vote('agi-5', 'Избор на „Би Билд“ АД за изпълнител', 'half_total'), vote('agi-6', 'Извънредна вноска, разпределена по идеални части', 'two_thirds_total'),
@@ -277,7 +278,7 @@ export function createSampleData(): AppState {
   const waterDate = toDateString(daysFromNow(4)).split('-').reverse().join('.')
   const announcements: AppState['announcements'] = [
     { ...stamp(-1), id: 'ann-1', buildingId: 'bld-1', title: 'Планирано спиране на водата', content: `На ${waterDate} г. от 09:00 до 14:00 ч. водата ще бъде спряна заради ремонт на магистралния водопровод.`, type: 'warning', authorName: manager, targetRoles: [], isPinned: true, publishAt: isoDays(-1), expiresAt: isoDays(5), readBy: ['usr-manager'] },
-    { ...stamp(-5), id: 'ann-2', buildingId: 'bld-1', title: 'Покана: Извънредно събрание за ремонт на покрива', content: 'Каним ви на общо събрание.\nМясто: Фоайе, вход А\n\nВ „Гласувания“ можете да гласувате и онлайн.', type: 'meeting', authorName: manager, targetRoles: ['owner', 'board_member'], isPinned: true, publishAt: isoDays(-5), expiresAt: isoDays(12, 18), readBy: ['usr-manager'] },
+    { ...stamp(-5), id: 'ann-2', buildingId: 'bld-1', title: 'Покана: Извънредно събрание за ремонт на покрива', content: 'Каним ви на общо събрание.\nМясто: Фоайето\n\nВ „Гласувания“ можете да гласувате и онлайн.', type: 'meeting', authorName: manager, targetRoles: ['owner', 'board_member'], isPinned: true, publishAt: isoDays(-5), expiresAt: isoDays(12, 18), readBy: ['usr-manager'] },
     { ...stamp(-9), id: 'ann-3', buildingId: 'bld-1', title: 'Нов график за почистване', content: 'Стълбището се почиства всеки вторник и петък преди обяд.', type: 'info', authorName: manager, targetRoles: [], isPinned: false, publishAt: isoDays(-9), readBy: ['usr-manager', 'usr-owner'] },
   ]
   const complaints: AppState['complaints'] = [
@@ -301,7 +302,7 @@ export function createSampleData(): AppState {
   ]
 
   return {
-    users, buildings, entrances, apartments, owners, ownerships, residents, feeTypes, feeRules, assessments, assessmentItems, payments,
-    cashAccounts, transactions, expenses, suppliers, targetFunds, meetings, votes, announcements, complaints, documents, auditLogs,
+    users, buildings, apartments, owners, ownerships, residents, feeTypes, feeRules, assessments, assessmentItems, payments,
+    cashAccounts, transactions, expenses, recurringExpenses, suppliers, targetFunds, meetings, votes, announcements, complaints, documents, auditLogs,
   }
 }

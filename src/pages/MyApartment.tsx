@@ -32,7 +32,7 @@ export function MyApartment() {
             </CardHeader>
             <CardContent>
               <DetailList items={[
-                ['Вход', data.entrances.find((e) => e.id === a.entranceId)?.name], ['Етаж', String(a.floor)], ['Площ', `${a.area} м²`],
+                ['Етаж', String(a.floor)], ['Площ', `${a.area} м²`],
                 ['Идеални части', formatPercent(a.idealParts, 4)], ['Вид', APARTMENT_TYPE[a.type]],
                 ['Живущи', apartmentResidents(data, a.id).map((r) => `${r.firstName} ${r.lastName} (${RESIDENCY[r.residencyStatus].toLowerCase()})`).join(', ')],
               ]} />

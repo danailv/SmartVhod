@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppState } from '../types/entities'
 import { applyOperation, emptyState, parseState, type Actor, type Tx } from './tx'
 import * as ops from './operations'
@@ -25,7 +25,7 @@ const balance = (id: string) => ledger().balanceByAccount.get(id)
 /** One building, two apartments (60% and 40%), cash 500 EUR, bank 1000 EUR, a 30 EUR fee */
 function fixture(): AppState {
   const rates = { fixedAmount: 3000, amountPerPerson: 0, amountPerIdealPart: 0, amountPerSqm: 0 }
-  const apartment = { ...base, buildingId: 'b', entranceId: 'e', floor: 1, area: 50, roomCount: 2, type: 'residential', status: 'occupied' } as const
+  const apartment = { ...base, buildingId: 'b', floor: 1, area: 50, type: 'residential', status: 'occupied' } as const
   const owner = { ...base, lastName: 'Тест', email: '', phone: '1', isCompany: false }
   const ownership = { ...base, share: 100, startDate: '2020-01-01', acquisitionType: 'purchase' } as const
   const user = { ...base, buildingIds: ['b'], isActive: true }
@@ -33,7 +33,6 @@ function fixture(): AppState {
   return {
     ...emptyState(),
     buildings: [{ ...base, id: 'b', name: 'Блок', address: '', city: '', postalCode: '', totalFloors: 2 }],
-    entrances: [{ ...base, id: 'e', buildingId: 'b', name: 'А' }],
     apartments: [{ ...apartment, id: 'a1', number: '1', idealParts: 60 }, { ...apartment, id: 'a2', number: '2', idealParts: 40 }],
     owners: [{ ...owner, id: 'o1', firstName: 'Първи' }, { ...owner, id: 'o2', firstName: 'Втори' }],
     ownerships: [{ ...ownership, id: 's1', ownerId: 'o1', apartmentId: 'a1' }, { ...ownership, id: 's2', ownerId: 'o2', apartmentId: 'a2' }],
@@ -191,8 +190,85 @@ describe('accounts', () => {
   })
 })
 
+describe('monthly expenses', () => {
+  const on = (day: string) => vi.setSystemTime(new Date(`${day}T10:00:00Z`))
+  beforeEach(() => { vi.useFakeTimers(); on('2026-01-20') })
+  afterEach(() => { vi.useRealTimers() })
+  const water = { buildingId: 'b', cashAccountId: 'cash', amount: 2000, vatAmount: 400, date: '2026-01-15', dueDate: '2026-01-31', category: 'utility', description: 'Вода', invoiceNumber: '7' } as const
+  const add = (extra = {}) => run((tx) => ops.saveExpense(tx, { ...water, ...extra }, undefined, true))
+  const newMonth = () => run((tx) => ops.addMonthlyExpenses(tx))
+  const dates = () => service.getState().expenses.map((e) => e.date)
+
+  it('adds the expense once every month, unpaid, also for skipped months', () => {
+    add()
+    newMonth()
+    expect(dates()).toEqual(['2026-01-15'])
+    on('2026-03-02')
+    expect(ops.hasMonthlyExpensesDue(service.getState())).toBe(true)
+    newMonth()
+    newMonth()
+    expect(ops.hasMonthlyExpensesDue(service.getState())).toBe(false)
+    expect(dates()).toEqual(['2026-01-15', '2026-02-01', '2026-03-01'])
+    const [, february, march] = service.getState().expenses
+    expect(february).toMatchObject({ status: 'pending', totalAmount: 2400, dueDate: '2026-02-28', number: 'РЗ-00002' })
+    expect(february!.invoiceNumber).toBeUndefined()
+    expect(march).toMatchObject({ dueDate: '2026-03-31', number: 'РЗ-00003' })
+    expect(balance('cash')).toBe(50000)
+  })
+
+  it('goes over the end of the year', () => {
+    on('2026-12-25')
+    add({ date: '2026-12-10' })
+    on('2027-01-01')
+    newMonth()
+    expect(dates()).toEqual(['2026-12-10', '2027-01-01'])
+  })
+
+  it('repeats an old expense from this month on, and only once', () => {
+    on('2026-06-10')
+    const { id } = run((tx) => ops.saveExpense(tx, water))
+    run((tx) => ops.repeatExpense(tx, id))
+    expect(dates()).toEqual(['2026-01-15', '2026-06-01'])
+    expect(() => run((tx) => ops.repeatExpense(tx, id))).toThrow('вече се повтаря')
+    expect(() => run((tx) => ops.repeatExpense(tx, service.getState().expenses[1]!.id))).toThrow('вече се повтаря')
+  })
+
+  it('changes only the following months, and stops', () => {
+    add()
+    const { id, nextPeriod } = service.getState().recurringExpenses[0]!
+    expect(nextPeriod).toBe('2026-02')
+    run((tx) => ops.saveRecurring(tx, { buildingId: 'b', cashAccountId: 'bank', amount: 3000, vatAmount: 0, category: 'utility', description: 'Вода' }, id))
+    on('2026-02-01')
+    newMonth()
+    expect(service.getState().expenses.map((e) => [e.totalAmount, e.cashAccountId])).toEqual([[2400, 'cash'], [3000, 'bank']])
+    run((tx) => ops.stopRecurring(tx, id))
+    on('2026-05-01')
+    newMonth()
+    expect(dates()).toHaveLength(2)
+  })
+})
+
+describe('paying several expenses', () => {
+  it('pays all of them from their accounts', () => {
+    const ids = [expense(5000).id, expense(7000).id]
+    run((tx) => ops.payExpenses(tx, ids, 12000))
+    expect(balance('cash')).toBe(38000)
+    expect(service.getState().expenses.every((e) => e.status === 'paid')).toBe(true)
+  })
+
+  it('pays none when the money is short or the list has changed', () => {
+    const ids = [expense(30000).id, expense(30000).id]
+    const before = service.getState()
+    expect(() => run((tx) => ops.payExpenses(tx, ids, 60000))).toThrow('Недостатъчна наличност')
+    expect(() => run((tx) => ops.payExpenses(tx, ids, 50000))).toThrow('Междувременно')
+    expect(service.getState()).toBe(before)
+    run((tx) => ops.payExpense(tx, ids[0]!))
+    expect(() => run((tx) => ops.payExpenses(tx, ids, 60000))).toThrow('Междувременно')
+  })
+})
+
 describe('register', () => {
-  const apartment = { buildingId: 'b', entranceId: 'e', number: '3', floor: 1, area: 40, idealParts: 1, roomCount: 1, type: 'residential', status: 'vacant' } as const
+  const apartment = { buildingId: 'b', number: '3', floor: 1, area: 40, idealParts: 1, type: 'residential', status: 'vacant' } as const
 
   it('links two owners, keeps former owners, and limits shares to 100%', () => {
     const { id } = run((tx) => ops.saveApartment(tx, apartment, [{ ownerId: 'o1', share: 50 }, { ownerId: 'o2', share: 50 }]))

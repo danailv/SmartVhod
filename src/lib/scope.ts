@@ -38,7 +38,6 @@ export function scopeState(state: AppState, user: User): AppState {
     buildings,
     apartments,
     ownerships,
-    entrances: state.entrances.filter(inBuilding),
     // People without any apartment yet are visible to managers, so they can be linked
     owners: state.owners.filter((o) => ownerIds.has(o.id) || (isManager && !linkedOwners.has(o.id))).map((o) => {
       if (isManager) return o
@@ -55,6 +54,7 @@ export function scopeState(state: AppState, user: User): AppState {
     cashAccounts: state.cashAccounts.filter(inBuilding),
     transactions: isPrivate ? summarizeTransactions(transactions) : transactions,
     expenses: isPrivate ? expenses.map(publicExpense) : expenses,
+    recurringExpenses: isPrivate ? [] : state.recurringExpenses.filter(inBuilding),
     targetFunds: state.targetFunds.filter(inBuilding),
     meetings: isPrivate
       ? meetings.map((m) => ({ ...m, attendance: m.attendance.map((a) => (apartmentIds.has(a.apartmentId) ? a : { apartmentId: '', idealParts: a.idealParts })) }))
@@ -91,4 +91,4 @@ function summarizeTransactions(transactions: Transaction[]): Transaction[] {
 }
 
 const publicExpense = (e: Expense): Expense =>
-  ({ ...e, supplierId: undefined, invoiceNumber: undefined, cancelReason: undefined, description: EXPENSE_CATEGORY[e.category] })
+  ({ ...e, supplierId: undefined, invoiceNumber: undefined, cancelReason: undefined, recurringId: undefined, description: EXPENSE_CATEGORY[e.category] })

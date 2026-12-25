@@ -78,9 +78,9 @@ export function applyOperation<T>(state: AppState, actor: Actor, operation: (tx:
 
 export function emptyState(): AppState {
   return {
-    users: [], buildings: [], entrances: [], apartments: [], owners: [], ownerships: [], residents: [],
+    users: [], buildings: [], apartments: [], owners: [], ownerships: [], residents: [],
     feeTypes: [], feeRules: [], assessments: [], assessmentItems: [], payments: [], cashAccounts: [],
-    transactions: [], expenses: [], suppliers: [], targetFunds: [], meetings: [], votes: [],
+    transactions: [], expenses: [], recurringExpenses: [], suppliers: [], targetFunds: [], meetings: [], votes: [],
     announcements: [], complaints: [], documents: [], auditLogs: [],
   }
 }
@@ -88,11 +88,12 @@ export function emptyState(): AppState {
 /** Accepts a backup file only when it has every list and every record has an id */
 export function parseState(value: unknown): AppState {
   const keys = Object.keys(emptyState()) as EntityKey[]
-  const valid = typeof value === 'object' && value !== null &&
-    keys.every((key) => {
-      const rows = (value as Record<string, unknown>)[key]
-      return Array.isArray(rows) && rows.every((row) => typeof row?.id === 'string')
-    })
+  // Older backups have no monthly expenses
+  const lists: Record<string, unknown> = { recurringExpenses: [], ...(value as object | null) }
+  const valid = keys.every((key) => {
+    const rows = lists[key]
+    return Array.isArray(rows) && rows.every((row) => typeof row?.id === 'string')
+  })
   if (!valid) throw new Error('Файлът не е валиден архив на SmartVhod.')
-  return Object.fromEntries(keys.map((key) => [key, (value as AppState)[key]])) as unknown as AppState
+  return Object.fromEntries(keys.map((key) => [key, lists[key]])) as unknown as AppState
 }
