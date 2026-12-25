@@ -115,7 +115,6 @@ export function BuildingDetail() {
             <DetailList items={[
               ['Адрес', `${building.address}, ${building.postalCode} ${building.city}`],
               ['Етажи', building.totalFloors],
-              ['Входове', data.entrances.filter((e) => e.buildingId === id).map((e) => e.name).join(', ')],
               ...(canEdit('buildings') ? [['Домоуправител', data.users.find((u) => u.id === building.managerId)?.name] as [string, string | undefined]] : []),
             ]} />
           </CardContent></Card>

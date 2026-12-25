@@ -5,7 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Plus } from 'lucide-react'
 import { z } from 'zod'
 import { BuildingField, useBuildingOptions } from '../components/common/filters'
-import { FormDialog, FormGrid, FormInput, FormPage, FormSelect } from '../components/common/form'
+import { FormCheckbox, FormDialog, FormGrid, FormInput, FormPage, FormSelect } from '../components/common/form'
 import { NotFoundCard } from '../components/common/page'
 import { Button } from '../components/ui/button'
 import { useData } from '../contexts/AuthContext'
@@ -25,6 +25,7 @@ const schema = z.object({
   date,
   dueDate: optionalDate,
   cashAccountId: choice('Изберете каса или сметка'),
+  monthly: z.boolean(),
 })
 
 export function ExpenseForm() {
@@ -41,7 +42,7 @@ export function ExpenseForm() {
     defaultValues: {
       buildingId: initialBuilding, description: expense?.description ?? '', category: expense?.category ?? 'maintenance', supplierId: expense?.supplierId ?? '',
       invoiceNumber: expense?.invoiceNumber ?? '', amount: euros(expense?.amount) as unknown, vatAmount: euros(expense?.vatAmount ?? 0) as unknown,
-      date: expense?.date ?? today(), dueDate: expense?.dueDate ?? '', cashAccountId: expense?.cashAccountId ?? accountsOf(initialBuilding)[0]?.id ?? '',
+      date: expense?.date ?? today(), dueDate: expense?.dueDate ?? '', cashAccountId: expense?.cashAccountId ?? accountsOf(initialBuilding)[0]?.id ?? '', monthly: false,
     },
   })
   const [buildingId, amount, vat] = useWatch({ control: form.control, name: ['buildingId', 'amount', 'vatAmount'] })
@@ -56,12 +57,12 @@ export function ExpenseForm() {
         title={expense ? `Редакция на ${expense.number}` : 'Нов разход'}
         description="Разходът се записва като неплатен. Парите излизат от касата, когато го платите."
         back={expense ? `/expenses/${id}` : '/expenses'}
-        onSubmit={async (values) => {
-          const result = await run('saveExpense', [values, id], 'Разходът е записан')
+        onSubmit={async ({ monthly, ...values }) => {
+          const result = await run('saveExpense', [values, id, monthly], monthly ? 'Разходът е записан и ще се добавя всеки месец' : 'Разходът е записан')
           if (result.ok) navigate(`/expenses/${result.value.id}`)
         }}
       >
-        <FormInput name="description" label="Описание" placeholder="напр. Почистване на входа, март" />
+        <FormInput name="description" label="Описание" placeholder="напр. Вода" />
         <FormGrid>
           <BuildingField options={buildingOptions} onChange={(next) => form.setValue('cashAccountId', accountsOf(next)[0]?.id ?? '')} />
           <FormSelect name="category" label="Вид" options={optionsOf(EXPENSE_CATEGORY)} />
@@ -79,6 +80,12 @@ export function ExpenseForm() {
           <FormInput name="dueDate" label="Срок за плащане (по избор)" type="date" />
           <FormSelect name="cashAccountId" label="Плаща се от" disabled={!buildingId} options={accountsOf(buildingId).map((a) => ({ value: a.id, label: `${a.name} (${formatCurrency(data.ledger.balanceByAccount.get(a.id) ?? 0)})` }))} />
         </FormGrid>
+        {!expense && (
+          <div className="space-y-1">
+            <FormCheckbox name="monthly" label="Повтаря се всеки месец" />
+            <p className="pl-6 text-sm text-muted-foreground">На 1-во число всеки месец се добавя нов неплатен разход със същата сума. Можете да го спрете по всяко време.</p>
+          </div>
+        )}
         <p className="flex justify-between rounded-md bg-muted px-4 py-3 text-sm font-medium"><span>Общо</span><span className="tabular-nums">{formatCurrency(Math.round((net + (Number(vat) || 0)) * 100))}</span></p>
       </FormPage>
       {addingSupplier && <SupplierDialog onClose={() => setAddingSupplier(false)} onSaved={(supplierId) => form.setValue('supplierId', supplierId)} />}

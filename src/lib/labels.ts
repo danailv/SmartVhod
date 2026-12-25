@@ -90,9 +90,9 @@ export const AUDIT_ACTION: Status<AuditAction> = {
   login: { label: 'Вход', variant: 'secondary' }, logout: { label: 'Изход', variant: 'secondary' },
 }
 export const AUDIT_ENTITY: Record<AuditEntity, string> = {
-  users: 'Потребител', buildings: 'Сграда', entrances: 'Вход', apartments: 'Апартамент', owners: 'Собственик', ownerships: 'Собственост',
+  users: 'Потребител', buildings: 'Сграда', apartments: 'Апартамент', owners: 'Собственик', ownerships: 'Собственост',
   residents: 'Живущ', feeTypes: 'Такса', feeRules: 'Правило', assessments: 'Начисление', assessmentItems: 'Задължение', payments: 'Плащане',
-  cashAccounts: 'Каса', transactions: 'Движение', expenses: 'Разход', suppliers: 'Доставчик', targetFunds: 'Целеви фонд', meetings: 'Събрание',
+  cashAccounts: 'Каса', transactions: 'Движение', expenses: 'Разход', recurringExpenses: 'Месечен разход', suppliers: 'Доставчик', targetFunds: 'Целеви фонд', meetings: 'Събрание',
   votes: 'Глас', announcements: 'Обявление', complaints: 'Сигнал', documents: 'Документ', auditLogs: 'Журнал', session: 'Сесия',
 }
 

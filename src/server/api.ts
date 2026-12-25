@@ -1,9 +1,9 @@
 import { z } from 'zod'
 import type { AppState, EntityKey, User } from '../types/entities'
-import { addDocument, approveUser, rejectUser, requestAccess, saveUser } from '../lib/operations'
+import { addDocument, addMonthlyExpenses, approveUser, hasMonthlyExpensesDue, rejectUser, requestAccess, saveUser } from '../lib/operations'
 import { canEdit } from '../lib/permissions'
 import { scopeState } from '../lib/scope'
-import { applyOperation, emptyState, parseState, type Tx } from '../lib/tx'
+import { applyOperation, emptyState, parseState, Tx, type Actor } from '../lib/tx'
 import { accessRequest, documentInput, OPERATIONS, password, userInput, type OperationName } from './registry'
 
 type Json = Record<string, unknown>
@@ -70,6 +70,9 @@ const request = z.discriminatedUnion('action', [
 ])
 export type ApiRequest = z.input<typeof request>
 
+/** Whoever the history names for changes that no person made */
+const SYSTEM: Actor = { id: 'system', name: 'Система', role: 'system_admin' }
+
 const KINDS = Object.keys(emptyState()) as EntityKey[]
 type Rows = Record<EntityKey, { id: string }[]>
 
@@ -88,7 +91,7 @@ function difference(before: AppState, after: AppState): Changes {
 }
 
 const REFERENCES: Record<string, EntityKey> = {
-  buildingId: 'buildings', entranceId: 'entrances', apartmentId: 'apartments', ownerId: 'owners', residentId: 'residents', feeTypeId: 'feeTypes',
+  buildingId: 'buildings', apartmentId: 'apartments', ownerId: 'owners', residentId: 'residents', feeTypeId: 'feeTypes',
   supplierId: 'suppliers', cashAccountId: 'cashAccounts', managerId: 'users', targetFundId: 'targetFunds', meetingId: 'meetings',
 }
 
@@ -172,6 +175,8 @@ export async function handle(backend: Backend, token: string, body: unknown): Pr
     if (input.action !== 'load' && input.action !== 'requestAccess') throw new ApiError(403, 'Заявката ви още не е одобрена.')
     return reply()
   }
+  // Nothing runs on its own here, so whoever comes first in a new month adds its expenses
+  if (hasMonthlyExpensesDue(snapshot.state)) await change((tx) => addMonthlyExpenses(new Tx(tx.state, SYSTEM)))
   if (user.mustChangePassword && input.action !== 'load' && input.action !== 'changePassword') throw new ApiError(403, 'Първо сменете временната си парола.')
 
   switch (input.action) {
@@ -339,8 +344,7 @@ async function createFirstAdmin(backend: Backend, login: { id: string; email: st
   if (await backend.countLogins() !== 1) throw new ApiError(403, 'Администраторът още не е влизал. В Supabase трябва да има само един потребител при първото влизане.')
   const { version, state } = await backend.load()
   if (state.users.length === 0) {
-    const system = { id: 'system', name: 'Система', role: 'system_admin' } as const
-    const next = applyOperation(state, system, (tx) => saveUser(tx, {
+    const next = applyOperation(state, SYSTEM, (tx) => saveUser(tx, {
       name: login.email.split('@')[0]!, email: login.email, role: 'system_admin', buildingIds: [], isActive: true, authId: login.id,
     })).state
     await backend.commit(version, difference(state, next))

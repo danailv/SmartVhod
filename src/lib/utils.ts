@@ -70,6 +70,11 @@ export function endOfPeriod(period: string): string {
   return toDateString(new Date(year, month, 0))
 }
 
+export function nextPeriod(period: string): string {
+  const [year = 0, month = 1] = period.split('-').map(Number)
+  return toDateString(new Date(year, month, 1)).slice(0, 7)
+}
+
 export function generateId(): string {
   // randomUUID needs https, so keep a fallback for http previews on a local network
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`

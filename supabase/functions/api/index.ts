@@ -45,6 +45,11 @@ function formatPercent(value, digits = 2) {
 		maximumFractionDigits: digits
 	})}%`;
 }
+/** Local calendar date as YYYY-MM-DD (toISOString would give yesterday shortly after midnight) */
+function toDateString(date) {
+	const month = String(date.getMonth() + 1).padStart(2, "0");
+	return `${date.getFullYear()}-${month}-${String(date.getDate()).padStart(2, "0")}`;
+}
 /** The date in Bulgaria, also on the server, whose clock runs in UTC. Swedish format is YYYY-MM-DD. */
 const sofiaDate = new Intl.DateTimeFormat("sv-SE", {
 	timeZone: "Europe/Sofia",
@@ -53,6 +58,15 @@ const sofiaDate = new Intl.DateTimeFormat("sv-SE", {
 	day: "2-digit"
 });
 const today = () => sofiaDate.format(/* @__PURE__ */ new Date());
+const currentPeriod = () => today().slice(0, 7);
+function endOfPeriod(period) {
+	const [year = 0, month = 1] = period.split("-").map(Number);
+	return toDateString(new Date(year, month, 0));
+}
+function nextPeriod(period) {
+	const [year = 0, month = 1] = period.split("-").map(Number);
+	return toDateString(new Date(year, month, 1)).slice(0, 7);
+}
 function generateId() {
 	return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 }
@@ -203,25 +217,9 @@ function nextNumber(rows, prefix) {
 function requirePositive(amount) {
 	if (!Number.isInteger(amount) || amount <= 0) throw new Error("Сумата трябва да е по-голяма от нула.");
 }
-function saveBuilding(tx, data, entrances, id) {
-	const names = entrances.map((e) => e.name.trim());
-	if (names.length === 0 || names.some((n) => !n)) throw new Error("Добавете поне един вход с име.");
-	if (new Set(names).size !== names.length) throw new Error("Имената на входовете трябва да са различни.");
+function saveBuilding(tx, data, id) {
 	const before = id ? tx.get("buildings", id) : void 0;
 	const building = id ? tx.update("buildings", id, data) : tx.insert("buildings", data);
-	const kept = new Set(entrances.map((e) => e.id));
-	for (const entrance of tx.state.entrances.filter((e) => e.buildingId === building.id && !kept.has(e.id))) {
-		if (tx.state.apartments.some((a) => a.entranceId === entrance.id)) throw new Error(`Вход „${entrance.name}“ има апартаменти и не може да бъде премахнат.`);
-		tx.remove("entrances", entrance.id);
-	}
-	for (const entrance of entrances) {
-		const row = {
-			buildingId: building.id,
-			name: entrance.name.trim()
-		};
-		if (entrance.id) tx.update("entrances", entrance.id, row);
-		else tx.insert("entrances", row);
-	}
 	for (const userId of /* @__PURE__ */ new Set([data.managerId, before ? void 0 : tx.actor.id])) {
 		const user = tx.find("users", userId);
 		if (user && user.role !== "system_admin" && !user.buildingIds.includes(building.id)) tx.update("users", user.id, { buildingIds: [...user.buildingIds, building.id] });
@@ -240,7 +238,6 @@ function checkShares(tx, apartmentId) {
 }
 function saveApartment(tx, data, owners, id) {
 	if (tx.state.apartments.some((a) => a.buildingId === data.buildingId && a.number === data.number && a.id !== id)) throw new Error(`В тази сграда вече има апартамент ${data.number}.`);
-	if (tx.find("entrances", data.entranceId)?.buildingId !== data.buildingId) throw new Error("Изберете вход от същата сграда.");
 	if (new Set(owners.map((o) => o.ownerId)).size !== owners.length) throw new Error("Един собственик е добавен два пъти.");
 	const before = id ? tx.get("apartments", id) : void 0;
 	if (before && before.buildingId !== data.buildingId && tx.state.assessmentItems.some((i) => i.apartmentId === id)) throw new Error("Апартамент с начисления не може да бъде преместен в друга сграда.");
@@ -653,10 +650,14 @@ function stornoPayment(tx, id, reason) {
 		amount: payment.amount
 	} });
 }
-function saveExpense(tx, input, id) {
+function checkExpense(tx, input) {
 	requirePositive(input.amount);
 	if (input.vatAmount < 0) throw new Error("ДДС не може да е отрицателно.");
 	requireAccount(tx, input.cashAccountId, input.buildingId);
+}
+/** @param monthly also add it again every month from now on */
+function saveExpense(tx, input, id, monthly = false) {
+	checkExpense(tx, input);
 	const data = {
 		...input,
 		totalAmount: input.amount + input.vatAmount
@@ -673,7 +674,106 @@ function saveExpense(tx, input, id) {
 		name: `${expense.number}, ${expense.description}`,
 		buildingId: expense.buildingId
 	}, before ? changes(before, expense) : { newValues: { total: expense.totalAmount } });
+	if (monthly) repeatExpense(tx, expense.id);
 	return expense;
+}
+/** The first month a repeated expense is added for. Months that have already passed are not filled in. */
+function firstRepeat(expense) {
+	const following = nextPeriod(expense.date.slice(0, 7));
+	return following > currentPeriod() ? following : currentPeriod();
+}
+/** Adds the same expense again every month */
+function repeatExpense(tx, id) {
+	const expense = tx.get("expenses", id);
+	if (expense.status === "cancelled") throw new Error("Анулиран разход не може да се повтаря.");
+	if (tx.find("recurringExpenses", expense.recurringId)) throw new Error("Разходът вече се повтаря всеки месец.");
+	const { buildingId, supplierId, cashAccountId, amount, vatAmount, category, description, dueDate } = expense;
+	const recurring = tx.insert("recurringExpenses", {
+		buildingId,
+		supplierId,
+		cashAccountId,
+		amount,
+		vatAmount,
+		category,
+		description,
+		dueDay: dueDate ? Number(dueDate.slice(8, 10)) : void 0,
+		nextPeriod: firstRepeat(expense)
+	});
+	tx.update("expenses", id, { recurringId: recurring.id });
+	tx.log("create", "recurringExpenses", {
+		id: recurring.id,
+		name: description,
+		buildingId
+	}, { newValues: { total: amount + vatAmount } });
+	addMonthlyExpenses(tx);
+	return recurring;
+}
+/** Changes what is added from now on. Expenses that are already in the list stay as they are. */
+function saveRecurring(tx, input, id) {
+	checkExpense(tx, input);
+	const before = tx.get("recurringExpenses", id);
+	const recurring = tx.update("recurringExpenses", id, input);
+	tx.log("update", "recurringExpenses", {
+		id,
+		name: recurring.description,
+		buildingId: recurring.buildingId
+	}, changes(before, recurring));
+	return recurring;
+}
+function stopRecurring(tx, id) {
+	const { description, buildingId } = tx.get("recurringExpenses", id);
+	tx.remove("recurringExpenses", id);
+	tx.log("delete", "recurringExpenses", {
+		id,
+		name: description,
+		buildingId
+	});
+}
+const hasMonthlyExpensesDue = (state) => state.recurringExpenses.some((r) => r.nextPeriod <= currentPeriod());
+/**
+* Adds the monthly expenses up to this month as unpaid, also for months when nobody opened the app.
+* It runs before every request, so it must not fail: a rule broken here would lock everyone out.
+*/
+function addMonthlyExpenses(tx) {
+	for (const recurring of tx.state.recurringExpenses) {
+		let period = recurring.nextPeriod;
+		if (period > currentPeriod()) continue;
+		for (; period <= currentPeriod(); period = nextPeriod(period)) {
+			const { buildingId, supplierId, cashAccountId, amount, vatAmount, category, description, dueDay } = recurring;
+			const lastDay = Number(endOfPeriod(period).slice(8));
+			const expense = tx.insert("expenses", {
+				buildingId,
+				supplierId,
+				cashAccountId,
+				amount,
+				vatAmount,
+				category,
+				description,
+				totalAmount: amount + vatAmount,
+				date: `${period}-01`,
+				dueDate: dueDay ? `${period}-${String(Math.min(dueDay, lastDay)).padStart(2, "0")}` : void 0,
+				number: nextNumber(tx.state.expenses, "РЗ"),
+				status: "pending",
+				recurringId: recurring.id
+			});
+			tx.log("create", "expenses", {
+				id: expense.id,
+				name: `${expense.number}, ${description}`,
+				buildingId
+			}, { newValues: { total: expense.totalAmount } });
+		}
+		tx.update("recurringExpenses", recurring.id, { nextPeriod: period });
+	}
+}
+/** Pays several expenses at once, or none of them. `total` is what the person has seen and confirmed. */
+function payExpenses(tx, ids, total) {
+	const expenses = [...new Set(ids)].map((id) => tx.get("expenses", id));
+	if (expenses.some((e) => e.status !== "pending") || sum(expenses, (e) => e.totalAmount) !== total) throw new Error("Междувременно някой е променил тези разходи. Прегледайте ги отново.");
+	for (const accountId of new Set(expenses.map((e) => e.cashAccountId))) {
+		const own = expenses.filter((e) => e.cashAccountId === accountId);
+		requireFunds(tx, requireAccount(tx, accountId, own[0].buildingId), sum(own, (e) => e.totalAmount));
+	}
+	for (const expense of expenses) payExpense(tx, expense.id);
 }
 function payExpense(tx, id, date = today()) {
 	const expense = tx.get("expenses", id);
@@ -1515,7 +1615,6 @@ function scopeState(state, user) {
 		buildings,
 		apartments,
 		ownerships,
-		entrances: state.entrances.filter(inBuilding),
 		owners: state.owners.filter((o) => ownerIds.has(o.id) || isManager && !linkedOwners.has(o.id)).map((o) => {
 			if (isManager) return o;
 			if (!isPrivate || o.id === user.ownerId) return {
@@ -1549,6 +1648,7 @@ function scopeState(state, user) {
 		cashAccounts: state.cashAccounts.filter(inBuilding),
 		transactions: isPrivate ? summarizeTransactions(transactions) : transactions,
 		expenses: isPrivate ? expenses.map(publicExpense) : expenses,
+		recurringExpenses: isPrivate ? [] : state.recurringExpenses.filter(inBuilding),
 		targetFunds: state.targetFunds.filter(inBuilding),
 		meetings: isPrivate ? meetings.map((m) => ({
 			...m,
@@ -1610,6 +1710,7 @@ const publicExpense = (e) => ({
 	supplierId: void 0,
 	invoiceNumber: void 0,
 	cancelReason: void 0,
+	recurringId: void 0,
 	description: EXPENSE_CATEGORY[e.category]
 });
 // src/lib/tx.ts
@@ -1685,7 +1786,6 @@ function emptyState() {
 	return {
 		users: [],
 		buildings: [],
-		entrances: [],
 		apartments: [],
 		owners: [],
 		ownerships: [],
@@ -1698,6 +1798,7 @@ function emptyState() {
 		cashAccounts: [],
 		transactions: [],
 		expenses: [],
+		recurringExpenses: [],
 		suppliers: [],
 		targetFunds: [],
 		meetings: [],
@@ -1711,11 +1812,15 @@ function emptyState() {
 /** Accepts a backup file only when it has every list and every record has an id */
 function parseState(value) {
 	const keys = Object.keys(emptyState());
-	if (!(typeof value === "object" && value !== null && keys.every((key) => {
-		const rows = value[key];
+	const lists = {
+		recurringExpenses: [],
+		...value
+	};
+	if (!keys.every((key) => {
+		const rows = lists[key];
 		return Array.isArray(rows) && rows.every((row) => typeof row?.id === "string");
-	}))) throw new Error("Файлът не е валиден архив на SmartVhod.");
-	return Object.fromEntries(keys.map((key) => [key, value[key]]));
+	})) throw new Error("Файлът не е валиден архив на SmartVhod.");
+	return Object.fromEntries(keys.map((key) => [key, lists[key]]));
 }
 // src/server/registry.ts
 const keysOf = (labels) => z.enum(Object.keys(labels));
@@ -1748,12 +1853,10 @@ const building = object({
 });
 const apartment = object({
 	buildingId: id$1,
-	entranceId: id$1,
 	number: required,
 	floor: z.number().int().min(-5).max(60),
 	area: z.number().positive().max(1e4),
 	idealParts: optional(z.number().positive().max(100)),
-	roomCount: z.number().int().min(0).max(50),
 	type: keysOf(APARTMENT_TYPE),
 	status: keysOf(APARTMENT_STATUS)
 });
@@ -1852,6 +1955,16 @@ const expense = object({
 	category: keysOf(EXPENSE_CATEGORY),
 	description: required,
 	invoiceNumber: optional(line)
+});
+const recurring = object({
+	buildingId: id$1,
+	supplierId: optional(id$1),
+	cashAccountId: id$1,
+	amount: cents,
+	vatAmount: cents,
+	category: keysOf(EXPENSE_CATEGORY),
+	description: required,
+	dueDay: optional(z.number().int().min(1).max(31))
 });
 const supplier = object({
 	name: required,
@@ -1953,17 +2066,10 @@ const viewer = (section) => (user) => canView(user.role, section);
 const OPERATIONS = {
 	saveBuilding: entry({
 		allowed: editor("buildings"),
-		args: z.tuple([
-			building,
-			z.array(z.object({
-				id: optional(id$1),
-				name: required
-			})).min(1).max(50),
-			optional(id$1)
-		]),
-		run: (tx, data, entrances, buildingId) => {
+		args: z.tuple([building, optional(id$1)]),
+		run: (tx, data, buildingId) => {
 			if (!buildingId && tx.state.buildings.length) throw new Error("Сградата вече е създадена. Редактирайте нея.");
-			const saved = saveBuilding(tx, data, entrances, buildingId);
+			const saved = saveBuilding(tx, data, buildingId);
 			if (!buildingId) for (const user of tx.state.users) tx.update("users", user.id, { buildingIds: [saved.id] });
 			return saved;
 		}
@@ -2061,13 +2167,37 @@ const OPERATIONS = {
 	}),
 	saveExpense: entry({
 		allowed: editor("expenses"),
-		args: z.tuple([expense, optional(id$1)]),
+		args: z.tuple([
+			expense,
+			optional(id$1),
+			optional(flag)
+		]),
 		run: saveExpense
 	}),
 	payExpense: entry({
 		allowed: editor("expenses"),
 		args: z.tuple([id$1]),
 		run: (tx, expenseId) => payExpense(tx, expenseId)
+	}),
+	payExpenses: entry({
+		allowed: editor("expenses"),
+		args: z.tuple([z.array(id$1).min(1).max(1e3), cents]),
+		run: payExpenses
+	}),
+	repeatExpense: entry({
+		allowed: editor("expenses"),
+		args: z.tuple([id$1]),
+		run: repeatExpense
+	}),
+	saveRecurring: entry({
+		allowed: editor("expenses"),
+		args: z.tuple([recurring, id$1]),
+		run: saveRecurring
+	}),
+	stopRecurring: entry({
+		allowed: editor("expenses"),
+		args: z.tuple([id$1]),
+		run: stopRecurring
 	}),
 	cancelExpense: entry({
 		allowed: editor("expenses"),
@@ -2282,6 +2412,12 @@ const request = z.discriminatedUnion("action", [
 		state: z.unknown()
 	})
 ]);
+/** Whoever the history names for changes that no person made */
+const SYSTEM = {
+	id: "system",
+	name: "Система",
+	role: "system_admin"
+};
 const KINDS = Object.keys(emptyState());
 function difference(before, after) {
 	const changes = {
@@ -2307,7 +2443,6 @@ function difference(before, after) {
 }
 const REFERENCES = {
 	buildingId: "buildings",
-	entranceId: "entrances",
 	apartmentId: "apartments",
 	ownerId: "owners",
 	residentId: "residents",
@@ -2409,6 +2544,7 @@ async function handle(backend, token, body) {
 		if (input.action !== "load" && input.action !== "requestAccess") throw new ApiError(403, "Заявката ви още не е одобрена.");
 		return reply();
 	}
+	if (hasMonthlyExpensesDue(snapshot.state)) await change((tx) => addMonthlyExpenses(new Tx(tx.state, SYSTEM)));
 	if (user.mustChangePassword && input.action !== "load" && input.action !== "changePassword") throw new ApiError(403, "Първо сменете временната си парола.");
 	switch (input.action) {
 		case "load":
@@ -2576,11 +2712,7 @@ async function createFirstAdmin(backend, login) {
 	if (await backend.countLogins() !== 1) throw new ApiError(403, "Администраторът още не е влизал. В Supabase трябва да има само един потребител при първото влизане.");
 	const { version, state } = await backend.load();
 	if (state.users.length === 0) {
-		const next = applyOperation(state, {
-			id: "system",
-			name: "Система",
-			role: "system_admin"
-		}, (tx) => saveUser(tx, {
+		const next = applyOperation(state, SYSTEM, (tx) => saveUser(tx, {
 			name: login.email.split("@")[0],
 			email: login.email,
 			role: "system_admin",

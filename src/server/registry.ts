@@ -33,8 +33,8 @@ const optional = <T extends z.ZodType>(type: T) => type.optional()
 
 const building = object({ name: required, address: required, city: required, postalCode: line, totalFloors: z.number().int().min(1).max(60), managerId: optional(id) })
 const apartment = object({
-  buildingId: id, entranceId: id, number: required, floor: z.number().int().min(-5).max(60), area: z.number().positive().max(10_000),
-  idealParts: optional(z.number().positive().max(100)), roomCount: z.number().int().min(0).max(50), type: keysOf(APARTMENT_TYPE), status: keysOf(APARTMENT_STATUS),
+  buildingId: id, number: required, floor: z.number().int().min(-5).max(60), area: z.number().positive().max(10_000),
+  idealParts: optional(z.number().positive().max(100)), type: keysOf(APARTMENT_TYPE), status: keysOf(APARTMENT_STATUS),
 })
 const share = z.number().positive().max(100)
 const owner = object({
@@ -63,6 +63,10 @@ const payment = object({
 const expense = object({
   buildingId: id, supplierId: optional(id), cashAccountId: id, amount: cents, vatAmount: cents, date: day, dueDate: optional(day),
   category: keysOf(EXPENSE_CATEGORY), description: required, invoiceNumber: optional(line),
+})
+const recurring = object({
+  buildingId: id, supplierId: optional(id), cashAccountId: id, amount: cents, vatAmount: cents, category: keysOf(EXPENSE_CATEGORY), description: required,
+  dueDay: optional(z.number().int().min(1).max(31)),
 })
 const supplier = object({ name: required, vatNumber: optional(line), phone: optional(line), email: optional(line), contactPerson: optional(line) })
 const account = object({ buildingId: id, name: required, type: keysOf(ACCOUNT_TYPE), iban: optional(line), bankName: optional(line), initialBalance: cents, isActive: flag })
@@ -102,10 +106,10 @@ const viewer = (section: Section) => (user: User) => canView(user.role, section)
 /** The only operations a browser can ask for */
 export const OPERATIONS = {
   saveBuilding: entry({
-    allowed: editor('buildings'), args: z.tuple([building, z.array(z.object({ id: optional(id), name: required })).min(1).max(50), optional(id)]),
-    run: (tx, data, entrances, buildingId?: string) => {
+    allowed: editor('buildings'), args: z.tuple([building, optional(id)]),
+    run: (tx, data, buildingId?: string) => {
       if (!buildingId && tx.state.buildings.length) throw new Error('Сградата вече е създадена. Редактирайте нея.')
-      const saved = ops.saveBuilding(tx, data, entrances, buildingId)
+      const saved = ops.saveBuilding(tx, data, buildingId)
       // There is one building, so everyone who works here works with it
       if (!buildingId) for (const user of tx.state.users) tx.update('users', user.id, { buildingIds: [saved.id] })
       return saved
@@ -128,8 +132,12 @@ export const OPERATIONS = {
   cancelAssessment: entry({ allowed: editor('assessments'), args: z.tuple([id, long]), run: ops.cancelAssessment }),
   registerPayment: entry({ allowed: editor('payments'), args: z.tuple([payment]), run: ops.registerPayment }),
   stornoPayment: entry({ allowed: editor('payments'), args: z.tuple([id, long]), run: ops.stornoPayment }),
-  saveExpense: entry({ allowed: editor('expenses'), args: z.tuple([expense, optional(id)]), run: ops.saveExpense }),
+  saveExpense: entry({ allowed: editor('expenses'), args: z.tuple([expense, optional(id), optional(flag)]), run: ops.saveExpense }),
   payExpense: entry({ allowed: editor('expenses'), args: z.tuple([id]), run: (tx, expenseId) => ops.payExpense(tx, expenseId) }),
+  payExpenses: entry({ allowed: editor('expenses'), args: z.tuple([z.array(id).min(1).max(1000), cents]), run: ops.payExpenses }),
+  repeatExpense: entry({ allowed: editor('expenses'), args: z.tuple([id]), run: ops.repeatExpense }),
+  saveRecurring: entry({ allowed: editor('expenses'), args: z.tuple([recurring, id]), run: ops.saveRecurring }),
+  stopRecurring: entry({ allowed: editor('expenses'), args: z.tuple([id]), run: ops.stopRecurring }),
   cancelExpense: entry({ allowed: editor('expenses'), args: z.tuple([id, long]), run: ops.cancelExpense }),
   saveSupplier: entry({ allowed: editor('expenses'), args: z.tuple([supplier]), run: ops.saveSupplier }),
   saveAccount: entry({ allowed: editor('accounts'), args: z.tuple([account, optional(id)]), run: ops.saveAccount }),

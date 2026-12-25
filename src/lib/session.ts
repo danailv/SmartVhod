@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 import type { ApiRequest } from '../server/api'
 import type { AppState } from '../types/entities'
+import { emptyState } from './tx'
 
 // Both values are public by design. Access is decided on the server.
 const SUPABASE_URL: string = import.meta.env.VITE_SUPABASE_URL ?? 'https://vnuhkaaqsjqrvfkjxixz.supabase.co'
@@ -83,7 +84,8 @@ export async function request<T = unknown>(body: ApiRequest): Promise<T> {
   const isCurrent = access.user.id === loginId && (session.status !== 'ready' || (result.version ?? 0) >= session.version)
   if (result.newcomer && isCurrent) publish({ status: 'newcomer', ...result.newcomer })
   if (result.state && result.userId && result.version !== undefined && isCurrent) {
-    publish({ status: 'ready', version: result.version, userId: result.userId, state: result.state, login: result.login ?? { google: false, hasPassword: true } })
+    // The site can be newer than the server part and know lists that the answer does not have yet
+    publish({ status: 'ready', version: result.version, userId: result.userId, state: { ...emptyState(), ...result.state }, login: result.login ?? { google: false, hasPassword: true } })
   }
   return result.value as T
 }
