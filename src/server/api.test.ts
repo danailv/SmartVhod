@@ -399,3 +399,27 @@ describe('accounts and backups', () => {
     expect((await view(token.owner)).apartments.length).toBeGreaterThan(0)
   })
 })
+
+describe('the admin panel', () => {
+  const requests: [string, ...unknown[]][] = [
+    ['deleteForever', 'suppliers', ['sup-1'], 'тест'],
+    ['editPayment', 'pay-1', { payerName: 'Друг', amount: 100, paymentDate: today(), paymentMethod: 'cash', cashAccountId: 'acc-1' }, 'тест'],
+    ['registerCash', { cashAccountId: 'acc-1', amount: 100, date: today(), description: 'тест' }],
+    ['clearOldHistory'], ['repairData'],
+  ]
+
+  it('works only for the administrator', async () => {
+    for (const role of ['property_manager', 'cashier', 'auditor', 'owner', 'resident'] as const) {
+      for (const [name, ...args] of requests) await expect(call(token[role], name, ...args)).rejects.toMatchObject({ status: 403 })
+    }
+  })
+
+  it('needs a reason, cannot touch users or the audit log, and shows the auditor what was deleted', async () => {
+    const { id, number } = db.state().payments.find((p) => p.status === 'completed')!
+    await expect(call(token.system_admin, 'deleteForever', 'payments', [id], ' ')).rejects.toMatchObject({ status: 400 })
+    for (const kind of ['users', 'auditLogs', 'buildings']) await expect(call(token.system_admin, 'deleteForever', kind, ['x'], 'тест')).rejects.toMatchObject({ status: 400 })
+    await call(token.system_admin, 'deleteForever', 'payments', [id], 'двойно')
+    expect(db.state().payments.some((p) => p.id === id)).toBe(false)
+    expect((await view(token.auditor)).auditLogs.find((l) => l.entityId === id && l.action === 'delete')).toMatchObject({ oldValues: { number }, newValues: { reason: 'двойно' } })
+  })
+})

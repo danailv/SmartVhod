@@ -6,7 +6,7 @@ const currencyFormat = new Intl.NumberFormat("bg-BG", {
 	style: "currency",
 	currency: "EUR"
 });
-new Intl.DateTimeFormat("bg-BG", {
+const dateFormat = new Intl.DateTimeFormat("bg-BG", {
 	day: "2-digit",
 	month: "2-digit",
 	year: "numeric"
@@ -36,6 +36,7 @@ function format(formatter, value) {
 	const date = parseDate(value);
 	return Number.isNaN(date.getTime()) ? "—" : formatter.format(date);
 }
+const formatDate = (value) => format(dateFormat, value);
 /** '2026-01' to 'януари 2026 г.' */
 const formatPeriod = (period) => format(periodFormat, `${period}-01`);
 function formatPercent(value, digits = 2) {
@@ -212,10 +213,12 @@ function changes(before, after) {
 		newValues
 	};
 }
-function nextNumber(rows, prefix) {
-	const last = rows.reduce((max, row) => Math.max(max, Number(row.number.replace(/\D/g, "")) || 0), 0);
+function nextNumber(used, prefix) {
+	const last = used.reduce((max, number) => Math.max(max, Number(number.replace(/\D/g, "")) || 0), 0);
 	return `${prefix}-${String(last + 1).padStart(5, "0")}`;
 }
+/** A deleted record keeps its number, so the audit log never speaks of two records with the same one */
+const usedNumbers = (tx, kind) => [...tx.state[kind].map((row) => row.number), ...tx.state.auditLogs.filter((l) => l.entityType === kind && l.action === "delete").map((l) => String(l.oldValues?.number ?? ""))];
 function requirePositive(amount) {
 	if (!Number.isInteger(amount) || amount <= 0) throw new Error("Сумата трябва да е по-голяма от нула.");
 }
@@ -423,7 +426,7 @@ function saveFee(tx, { name, description, category, repeat, ...price }, id, send
 	};
 	const feeType = before ? tx.update("feeTypes", before.id, type) : tx.insert("feeTypes", {
 		...type,
-		code: nextNumber(tx.state.feeTypes.map((f) => ({ number: f.code })), "ТАКСА")
+		code: nextNumber(tx.state.feeTypes.map((f) => f.code), "ТАКСА")
 	});
 	const row = {
 		...price,
@@ -680,7 +683,7 @@ function registerPayment(tx, input) {
 	}
 	const payment = tx.insert("payments", {
 		...input,
-		number: nextNumber(tx.state.payments, "ПЛ"),
+		number: nextNumber(usedNumbers(tx, "payments"), "ПЛ"),
 		buildingId: apartment.buildingId,
 		status: "completed",
 		allocations,
@@ -706,7 +709,7 @@ function registerPayment(tx, input) {
 	} });
 	return tx.get("payments", payment.id);
 }
-/** Payments are never deleted. The original stays and an opposite transaction is added. */
+/** The original stays and an opposite transaction is added. Only an administrator can delete a payment, see admin.ts. */
 function stornoPayment(tx, id, reason) {
 	const payment = tx.get("payments", id);
 	if (payment.status === "storno") throw new Error("Плащането вече е сторнирано.");
@@ -752,7 +755,7 @@ function saveExpense(tx, input, id, monthly = false) {
 	if (before && before.status !== "pending") throw new Error("Само неплатен разход може да се редактира.");
 	const expense = id ? tx.update("expenses", id, data) : tx.insert("expenses", {
 		...data,
-		number: nextNumber(tx.state.expenses, "РЗ"),
+		number: nextNumber(usedNumbers(tx, "expenses"), "РЗ"),
 		status: "pending"
 	});
 	tx.log(before ? "update" : "create", "expenses", {
@@ -838,7 +841,7 @@ function addMonthlyExpenses(tx) {
 				totalAmount: amount + vatAmount,
 				date: `${period}-01`,
 				dueDate: dueDay ? `${period}-${String(Math.min(dueDay, lastDay)).padStart(2, "0")}` : void 0,
-				number: nextNumber(tx.state.expenses, "РЗ"),
+				number: nextNumber(usedNumbers(tx, "expenses"), "РЗ"),
 				status: "pending",
 				recurringId: recurring.id
 			});
@@ -1669,7 +1672,7 @@ const DOCUMENT_ACCESS = {
 	management: "Само домоуправител"
 };
 // src/lib/scope.ts
-const PERSONAL = [
+const PERSONAL$1 = [
 	"owners",
 	"residents",
 	"users"
@@ -1751,7 +1754,7 @@ function scopeState(state, user) {
 		})),
 		complaints: !canView(role, "complaints") ? [] : state.complaints.filter((c) => inBuilding(c) && (!isPrivate || c.reporterId === user.id)),
 		documents: state.documents.filter((d) => inBuilding(d) && canReadDocument(role, d.accessLevel)),
-		auditLogs: !canView(role, "audit") ? [] : state.auditLogs.filter((l) => role === "system_admin" || inBuilding(l)).map((l) => isManager || !PERSONAL.includes(l.entityType) ? l : {
+		auditLogs: !canView(role, "audit") ? [] : state.auditLogs.filter((l) => role === "system_admin" || inBuilding(l)).map((l) => isManager || !PERSONAL$1.includes(l.entityType) ? l : {
 			...l,
 			oldValues: void 0,
 			newValues: void 0
@@ -1909,6 +1912,373 @@ function parseState(value) {
 	})) throw new Error("Файлът не е валиден архив на SmartVhod.");
 	return Object.fromEntries(keys.map((key) => [key, lists[key]]));
 }
+// src/lib/admin.ts
+/**
+* What only the administrator can do, from the admin panel. It can remove or change almost anything,
+* so every function here writes to the audit log who did it and what was there before.
+*/
+const DELETABLE = [
+	"payments",
+	"transactions",
+	"expenses",
+	"recurringExpenses",
+	"assessments",
+	"feeTypes",
+	"cashAccounts",
+	"targetFunds",
+	"suppliers",
+	"apartments",
+	"owners",
+	"residents",
+	"meetings",
+	"announcements",
+	"complaints",
+	"documents"
+];
+/** Money that came in without an apartment or a payer */
+const isCashIncome = (row) => row.type === "income" && !row.paymentId;
+/** The records of a kind that can be deleted, with a name a person recognises */
+function deletableRecords(state, kind) {
+	const apartment = (id) => state.apartments.find((a) => a.id === id)?.number ?? "—";
+	const fee = (id) => state.feeTypes.find((f) => f.id === id)?.name ?? "Такса";
+	switch (kind) {
+		case "payments": return state.payments.map((p) => ({
+			id: p.id,
+			name: `${p.number}, ап. ${apartment(p.apartmentId)}`,
+			detail: `${formatDate(p.paymentDate)}, ${p.payerName}, ${formatCurrency(p.amount)}${p.status === "storno" ? ", сторнирано" : ""}`
+		}));
+		case "transactions": return state.transactions.filter(isCashIncome).map((t) => ({
+			id: t.id,
+			name: t.description,
+			detail: `${formatDate(t.date)}, ${formatCurrency(t.amount)}`
+		}));
+		case "expenses": return state.expenses.map((e) => ({
+			id: e.id,
+			name: `${e.number}, ${e.description}`,
+			detail: `${formatDate(e.date)}, ${formatCurrency(e.totalAmount)}`
+		}));
+		case "recurringExpenses": return state.recurringExpenses.map((e) => ({
+			id: e.id,
+			name: e.description,
+			detail: `${formatCurrency(e.amount + e.vatAmount)} на месец`
+		}));
+		case "assessments": return state.assessments.map((a) => ({
+			id: a.id,
+			name: `${fee(a.feeTypeId)}, ${formatPeriod(a.period)}`,
+			detail: `${formatCurrency(sum(state.assessmentItems.filter((i) => i.assessmentId === a.id), (i) => i.amount))}${a.status === "cancelled" ? ", анулирана" : ""}`
+		}));
+		case "feeTypes": return state.feeTypes.map((f) => ({
+			id: f.id,
+			name: f.name,
+			detail: `Изпратена ${state.assessments.filter((a) => a.feeTypeId === f.id).length} пъти`
+		}));
+		case "cashAccounts": return state.cashAccounts.map((a) => ({
+			id: a.id,
+			name: a.name,
+			detail: formatCurrency(getLedger(state).balanceByAccount.get(a.id) ?? 0)
+		}));
+		case "targetFunds": return state.targetFunds.map((f) => ({
+			id: f.id,
+			name: f.name,
+			detail: `Цел ${formatCurrency(f.targetAmount)}`
+		}));
+		case "suppliers": return state.suppliers.map((s) => ({
+			id: s.id,
+			name: s.name,
+			detail: s.phone ?? ""
+		}));
+		case "apartments": return state.apartments.map((a) => ({
+			id: a.id,
+			name: apartmentName(a),
+			detail: `Плащания: ${state.payments.filter((p) => p.apartmentId === a.id).length}`
+		}));
+		case "owners": return state.owners.map((o) => ({
+			id: o.id,
+			name: ownerName(o),
+			detail: o.phone
+		}));
+		case "residents": return state.residents.map((r) => ({
+			id: r.id,
+			name: `${r.firstName} ${r.lastName}`,
+			detail: r.apartmentId ? `Ап. ${apartment(r.apartmentId)}` : ""
+		}));
+		case "meetings": return state.meetings.map((m) => ({
+			id: m.id,
+			name: m.title,
+			detail: formatDate(m.scheduledAt)
+		}));
+		case "announcements": return state.announcements.map((a) => ({
+			id: a.id,
+			name: a.title,
+			detail: formatDate(a.publishAt)
+		}));
+		case "complaints": return state.complaints.map((c) => ({
+			id: c.id,
+			name: c.title,
+			detail: c.reporterName
+		}));
+		case "documents": return state.documents.map((d) => ({
+			id: d.id,
+			name: d.title,
+			detail: d.fileName
+		}));
+	}
+}
+/** No account may drop below zero because an old payment was removed or changed */
+function keepCovered(tx, change) {
+	const balances = () => getLedger({ ...tx.state }).balanceByAccount;
+	const before = balances();
+	change();
+	for (const [id, balance] of balances()) if (balance < 0 && balance < (before.get(id) ?? 0)) throw new Error(`„${tx.get("cashAccounts", id).name}“ ще остане с отрицателна наличност: ${formatCurrency(balance)}.`);
+}
+function deleteForever(tx, kind, ids, reason) {
+	keepCovered(tx, () => {
+		for (const id of new Set(ids)) deleteRecord(tx, kind, id, reason);
+	});
+}
+/** What is said about people in the log is only their name, so deleting them also removes their personal data */
+const PERSONAL = [
+	"owners",
+	"residents",
+	"complaints"
+];
+function deleteRecord(tx, kind, id, reason) {
+	const row = tx.get(kind, id);
+	const record = deletableRecords(tx.state, kind).find((r) => r.id === id);
+	if (!record) throw new Error("Това движение е част от плащане, разход или прехвърляне и не се изтрива само.");
+	const { state } = tx;
+	switch (kind) {
+		case "payments": {
+			for (const t of state.transactions.filter((x) => x.paymentId === id)) tx.remove("transactions", t.id);
+			const { apartmentId } = tx.get("payments", id);
+			tx.remove("payments", id);
+			allocateCredit(tx, apartmentId);
+			break;
+		}
+		case "expenses":
+			for (const t of state.transactions.filter((x) => x.expenseId === id)) tx.remove("transactions", t.id);
+			break;
+		case "assessments": {
+			const items = new Set(state.assessmentItems.filter((i) => i.assessmentId === id).map((i) => i.id));
+			for (const item of items) tx.remove("assessmentItems", item);
+			tx.remove("assessments", id);
+			releaseAllocations(tx, items);
+			break;
+		}
+		case "feeTypes":
+			for (const a of state.assessments.filter((x) => x.feeTypeId === id)) deleteRecord(tx, "assessments", a.id, reason);
+			for (const rule of state.feeRules.filter((r) => r.feeTypeId === id)) tx.remove("feeRules", rule.id);
+			break;
+		case "cashAccounts":
+			if ([
+				...state.transactions,
+				...state.payments,
+				...state.expenses,
+				...state.recurringExpenses,
+				...state.targetFunds
+			].some((x) => x.cashAccountId === id)) throw new Error(`През „${record.name}“ са минали пари или се ползва от разход или фонд. Деактивирайте я, вместо да я изтривате.`);
+			break;
+		case "targetFunds":
+			for (const t of state.transactions.filter((x) => x.targetFundId === id)) tx.update("transactions", t.id, { targetFundId: void 0 });
+			break;
+		case "suppliers":
+			for (const e of state.expenses.filter((x) => x.supplierId === id)) tx.update("expenses", e.id, { supplierId: void 0 });
+			for (const e of state.recurringExpenses.filter((x) => x.supplierId === id)) tx.update("recurringExpenses", e.id, { supplierId: void 0 });
+			break;
+		case "apartments": {
+			for (const p of state.payments.filter((x) => x.apartmentId === id)) deleteRecord(tx, "payments", p.id, reason);
+			for (const item of state.assessmentItems.filter((x) => x.apartmentId === id)) tx.remove("assessmentItems", item.id);
+			for (const o of state.ownerships.filter((x) => x.apartmentId === id)) tx.remove("ownerships", o.id);
+			for (const r of state.residents.filter((x) => x.apartmentId === id)) tx.update("residents", r.id, { apartmentId: void 0 });
+			for (const c of state.complaints.filter((x) => x.apartmentId === id)) tx.update("complaints", c.id, { apartmentId: void 0 });
+			for (const m of state.meetings.filter((x) => x.status !== "completed" && x.attendance.some((a) => a.apartmentId === id))) tx.update("meetings", m.id, { attendance: m.attendance.filter((a) => a.apartmentId !== id) });
+			const finished = new Set(state.meetings.filter((m) => m.status === "completed").map((m) => m.id));
+			for (const v of state.votes.filter((x) => x.apartmentId === id && !finished.has(x.meetingId))) tx.remove("votes", v.id);
+			break;
+		}
+		case "owners":
+			if (state.users.some((u) => u.ownerId === id)) throw new Error(`${record.name} има потребителски профил. Първо го свържете с друг собственик от „Потребители“.`);
+			for (const o of state.ownerships.filter((x) => x.ownerId === id)) tx.remove("ownerships", o.id);
+			break;
+		case "residents":
+			if (state.users.some((u) => u.residentId === id)) throw new Error(`${record.name} има потребителски профил. Първо го свържете с друг живущ от „Потребители“.`);
+			break;
+		case "meetings": for (const v of state.votes.filter((x) => x.meetingId === id)) tx.remove("votes", v.id);
+	}
+	if (tx.find(kind, id)) tx.remove(kind, id);
+	const { id: _id, createdAt: _created, updatedAt: _updated, ...values } = row;
+	tx.log("delete", kind, {
+		id,
+		name: record.name,
+		buildingId: "buildingId" in row ? row.buildingId : tx.state.buildings[0]?.id
+	}, {
+		oldValues: PERSONAL.includes(kind) ? void 0 : {
+			...values,
+			allocations: void 0
+		},
+		newValues: { reason }
+	});
+}
+/** Charges are gone, so the money that paid them goes to the next oldest ones */
+function releaseAllocations(tx, itemIds) {
+	const apartments = /* @__PURE__ */ new Set();
+	for (const p of tx.state.payments.filter((x) => x.allocations.some((a) => itemIds.has(a.assessmentItemId)))) {
+		tx.update("payments", p.id, { allocations: p.allocations.filter((a) => !itemIds.has(a.assessmentItemId)) });
+		apartments.add(p.apartmentId);
+	}
+	for (const id of apartments) allocateCredit(tx, id);
+}
+function editPayment(tx, id, input, reason) {
+	const payment = tx.get("payments", id);
+	if (payment.status === "storno") throw new Error("Плащането е сторнирано и не може да се променя.");
+	requirePositive(input.amount);
+	if (input.paymentDate > today()) throw new Error("Датата на плащането е в бъдещето.");
+	if (input.cashAccountId !== payment.cashAccountId) requireAccount(tx, input.cashAccountId, payment.buildingId);
+	const changed = changes(payment, input);
+	if (!Object.keys(changed.newValues).length) throw new Error("Няма направени промени.");
+	keepCovered(tx, () => {
+		let left = input.amount;
+		const allocations = payment.allocations.flatMap((a) => {
+			const amount = Math.min(a.amount, left);
+			left -= amount;
+			return amount > 0 ? [{
+				...a,
+				amount
+			}] : [];
+		});
+		tx.update("payments", id, {
+			...input,
+			allocations
+		});
+		for (const t of tx.state.transactions.filter((x) => x.paymentId === id)) tx.update("transactions", t.id, {
+			amount: input.amount,
+			date: input.paymentDate,
+			cashAccountId: input.cashAccountId
+		});
+		if (input.amount !== payment.amount) allocateCredit(tx, payment.apartmentId);
+	});
+	tx.log("update", "payments", {
+		id,
+		name: payment.number,
+		buildingId: payment.buildingId
+	}, {
+		...changed,
+		newValues: {
+			...changed.newValues,
+			reason
+		}
+	});
+}
+/** Money without a payer, such as a donation. It is an ordinary income in the cash book, not a payment by an apartment. */
+function registerCash(tx, { cashAccountId, amount, date, description }) {
+	requirePositive(amount);
+	if (date > today()) throw new Error("Датата е в бъдещето.");
+	const { buildingId } = tx.get("cashAccounts", cashAccountId);
+	const account = requireAccount(tx, cashAccountId, buildingId);
+	const income = tx.insert("transactions", {
+		cashAccountId,
+		buildingId,
+		type: "income",
+		amount,
+		date,
+		description: `Без платец: ${description}`
+	});
+	tx.log("payment", "transactions", {
+		id: income.id,
+		name: income.description,
+		buildingId
+	}, { newValues: {
+		amount,
+		account: account.name,
+		date
+	} });
+}
+const CLEARABLE = [
+	"announcements",
+	"complaints",
+	"documents"
+];
+/** Everyday entries older than a year. Whatever concerns money, accounts of users or something deleted stays for good. */
+function oldHistory(state) {
+	const now = today();
+	const limit = `${Number(now.slice(0, 4)) - 1}${now.slice(4)}`;
+	return state.auditLogs.filter((l) => l.createdAt < limit && (l.action === "login" || l.action === "logout" || CLEARABLE.includes(l.entityType) && l.action !== "delete"));
+}
+function clearOldHistory(tx) {
+	const old = oldHistory(tx.state);
+	if (!old.length) throw new Error("Няма стари записи за изчистване.");
+	const ids = new Set(old.map((l) => l.id));
+	tx.state.auditLogs = tx.state.auditLogs.filter((l) => !ids.has(l.id));
+	const dates = old.map((l) => l.createdAt).sort();
+	tx.log("delete", "auditLogs", {
+		id: tx.actor.id,
+		name: `Изчистени стари записи: ${old.length}`,
+		buildingId: tx.state.buildings[0]?.id
+	}, { oldValues: {
+		count: old.length,
+		from: dates[0],
+		to: dates.at(-1)
+	} });
+}
+/** Looks for records that point to nothing and for sums that do not match */
+function findProblems(state) {
+	const ledger = getLedger(state);
+	const ids = (rows) => new Set(rows.map((r) => r.id));
+	const apartments = ids(state.apartments), owners = ids(state.owners), residents = ids(state.residents), assessments = ids(state.assessments);
+	const items = ids(state.assessmentItems), feeTypes = ids(state.feeTypes);
+	const problems = [];
+	for (const o of state.ownerships.filter((x) => !apartments.has(x.apartmentId) || !owners.has(x.ownerId))) problems.push({
+		text: "Собственост без апартамент или собственик",
+		fix: (tx) => tx.remove("ownerships", o.id)
+	});
+	for (const r of state.residents.filter((x) => x.apartmentId && !apartments.has(x.apartmentId))) problems.push({
+		text: `${r.firstName} ${r.lastName} е в апартамент, който не съществува`,
+		fix: (tx) => {
+			tx.update("residents", r.id, { apartmentId: void 0 });
+		}
+	});
+	for (const r of state.feeRules.filter((x) => !feeTypes.has(x.feeTypeId))) problems.push({
+		text: "Цена на такса, която не съществува",
+		fix: (tx) => tx.remove("feeRules", r.id)
+	});
+	for (const i of state.assessmentItems.filter((x) => !assessments.has(x.assessmentId) || !apartments.has(x.apartmentId))) problems.push({
+		text: `Задължение за ${formatCurrency(i.amount)} без апартамент или такса`,
+		fix: (tx) => {
+			tx.remove("assessmentItems", i.id);
+			releaseAllocations(tx, /* @__PURE__ */ new Set([i.id]));
+		}
+	});
+	for (const p of state.payments) {
+		const lost = p.allocations.filter((a) => !items.has(a.assessmentItemId)).map((a) => a.assessmentItemId);
+		if (lost.length) problems.push({
+			text: `${p.number} покрива задължение, което не съществува`,
+			fix: (tx) => releaseAllocations(tx, new Set(lost))
+		});
+		if (sum(p.allocations, (a) => a.amount) > p.amount) problems.push({ text: `${p.number} покрива повече, отколкото е платено` });
+		const booked = sum(state.transactions.filter((t) => t.paymentId === p.id && t.type === "income"), (t) => t.amount);
+		if (booked !== p.amount) problems.push({ text: `${p.number} е за ${formatCurrency(p.amount)}, а в касата са записани ${formatCurrency(booked)}` });
+	}
+	for (const a of state.apartments) if (ledger.creditByApartment.has(a.id) && ledger.debtByApartment.has(a.id)) problems.push({
+		text: `${apartmentName(a)} има аванс и неплатени задължения едновременно`,
+		fix: (tx) => allocateCredit(tx, a.id)
+	});
+	for (const a of state.cashAccounts) {
+		const balance = ledger.balanceByAccount.get(a.id) ?? 0;
+		if (balance < 0) problems.push({ text: `„${a.name}“ е с отрицателна наличност: ${formatCurrency(balance)}` });
+	}
+	for (const u of state.users.filter((x) => x.ownerId && !owners.has(x.ownerId) || x.residentId && !residents.has(x.residentId))) problems.push({ text: `Профилът на ${u.name} е свързан с човек, който не съществува. Свържете го отново от „Потребители“` });
+	return problems;
+}
+function repairData(tx) {
+	const fixable = findProblems({ ...tx.state }).filter((p) => p.fix);
+	if (!fixable.length) throw new Error("Няма какво да се поправи.");
+	for (const problem of fixable) problem.fix(tx);
+	tx.log("update", "session", {
+		id: tx.actor.id,
+		name: `Поправени данни: ${fixable.length}`,
+		buildingId: tx.state.buildings[0]?.id
+	}, { newValues: { fixed: fixable.map((p) => p.text).join("; ") } });
+}
 // src/server/registry.ts
 const keysOf = (labels) => z.enum(Object.keys(labels));
 /**
@@ -2033,6 +2403,21 @@ const payment = object({
 		amount: cents
 	})).max(1e3))
 });
+const paymentEdit = object({
+	payerName: required,
+	amount: cents,
+	paymentDate: day,
+	paymentMethod: keysOf(PAYMENT_METHOD),
+	reference: optional(line),
+	cashAccountId: id$1
+});
+const cashIncome = object({
+	cashAccountId: id$1,
+	amount: cents,
+	date: day,
+	description: required
+});
+const reason = z.string().trim().min(1, "Въведете причина.").max(300);
 const expense = object({
 	buildingId: id$1,
 	supplierId: optional(id$1),
@@ -2423,6 +2808,39 @@ const OPERATIONS = {
 		allowed: editor("documents"),
 		args: z.tuple([id$1]),
 		run: deleteDocument
+	}),
+	deleteForever: entry({
+		allowed: editor("users"),
+		args: z.tuple([
+			z.enum(DELETABLE),
+			z.array(id$1).min(1).max(1e3),
+			reason
+		]),
+		run: deleteForever
+	}),
+	editPayment: entry({
+		allowed: editor("users"),
+		args: z.tuple([
+			id$1,
+			paymentEdit,
+			reason
+		]),
+		run: editPayment
+	}),
+	registerCash: entry({
+		allowed: editor("users"),
+		args: z.tuple([cashIncome]),
+		run: registerCash
+	}),
+	clearOldHistory: entry({
+		allowed: editor("users"),
+		args: z.tuple([]),
+		run: clearOldHistory
+	}),
+	repairData: entry({
+		allowed: editor("users"),
+		args: z.tuple([]),
+		run: repairData
 	}),
 	setUserActive: entry({
 		allowed: editor("users"),

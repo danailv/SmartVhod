@@ -1,8 +1,9 @@
+import { useRef } from 'react'
 import { NavLink, Link } from 'react-router-dom'
-import { Building2, ChevronLeft, ChevronRight, LogOut, X } from 'lucide-react'
+import { Building2, ChevronLeft, ChevronRight, LogOut, Wand2, X } from 'lucide-react'
 import { useUser } from '../../contexts/AuthContext'
 import { ROLE } from '../../lib/labels'
-import { homePath } from '../../lib/permissions'
+import { homePath, type Section } from '../../lib/permissions'
 import { signOut } from '../../lib/session'
 import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
@@ -13,13 +14,27 @@ interface SidebarProps {
   onToggle: () => void
   mobileOpen: boolean
   onClose: () => void
+  /** Opens the admin panel. Only the administrator has it. */
+  onAdmin?: () => void
 }
 
-export function Sidebar({ collapsed, onToggle, mobileOpen, onClose }: SidebarProps) {
+export function Sidebar({ collapsed, onToggle, mobileOpen, onClose, onAdmin }: SidebarProps) {
   const { user, role, canView } = useUser()
   const groups = NAVIGATION
     .map((group) => ({ ...group, items: group.items.filter((item) => canView(item.section)) }))
     .filter((group) => group.items.length > 0)
+  // Ten clicks on the audit log also open the admin panel
+  const auditClicks = useRef(0)
+  const openAdmin = () => {
+    auditClicks.current = 0
+    onClose()
+    onAdmin?.()
+  }
+  const visit = (section: Section) => {
+    auditClicks.current = section === 'audit' ? auditClicks.current + 1 : 0
+    if (auditClicks.current >= 10) openAdmin()
+    else onClose()
+  }
   // Collapsing applies to large screens. On phones the open menu always shows labels.
   const hideText = collapsed && 'lg:hidden'
 
@@ -51,7 +66,7 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onClose }: SidebarPro
                   <li key={item.path}>
                     <NavLink
                       to={item.path}
-                      onClick={onClose}
+                      onClick={() => visit(item.section)}
                       title={collapsed ? item.label : undefined}
                       aria-label={item.label}
                       className={({ isActive }) => cn(
@@ -65,6 +80,15 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onClose }: SidebarPro
                     </NavLink>
                   </li>
                 ))}
+                {onAdmin && group.items.some((item) => item.section === 'audit') && (
+                  <li>
+                    <button type="button" onClick={openAdmin} title={collapsed ? 'Админ панел' : undefined} aria-label="Админ панел"
+                      className={cn('flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-violet-700 transition-colors hover:bg-violet-100 dark:text-violet-300 dark:hover:bg-violet-950', collapsed && 'lg:justify-center lg:px-0')}>
+                      <Wand2 className="h-4 w-4 shrink-0" />
+                      <span className={cn(hideText)}>Админ панел</span>
+                    </button>
+                  </li>
+                )}
               </ul>
             </div>
           ))}
