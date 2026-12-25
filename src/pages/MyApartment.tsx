@@ -6,7 +6,7 @@ import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { useData, useUser } from '../contexts/AuthContext'
 import { APARTMENT_TYPE, RESIDENCY } from '../lib/labels'
-import { apartmentBalance, apartmentResidents } from '../lib/selectors'
+import { apartmentBalance, apartmentResidents, peopleCount } from '../lib/selectors'
 import { byNumber, formatDate, formatPercent } from '../lib/utils'
 
 export function MyApartment() {
@@ -34,6 +34,7 @@ export function MyApartment() {
               <DetailList items={[
                 ['Етаж', String(a.floor)], ['Площ', `${a.area} м²`],
                 ['Идеални части', formatPercent(a.idealParts, 4)], ['Вид', APARTMENT_TYPE[a.type]],
+                ['Брой живущи', String(peopleCount(data, a))],
                 ['Живущи', apartmentResidents(data, a.id).map((r) => `${r.firstName} ${r.lastName} (${RESIDENCY[r.residencyStatus].toLowerCase()})`).join(', ')],
               ]} />
             </CardContent>

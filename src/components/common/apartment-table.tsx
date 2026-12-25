@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import type { Apartment } from '../../types/entities'
 import { useData } from '../../contexts/AuthContext'
 import { APARTMENT_STATUS } from '../../lib/labels'
-import { apartmentBalance, apartmentOwnerNames, apartmentResidents } from '../../lib/selectors'
+import { apartmentBalance, apartmentOwnerNames, peopleCount } from '../../lib/selectors'
 import { cn, formatCurrency, formatPercent } from '../../lib/utils'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table'
 import { EmptyState, StatusBadge } from './page'
@@ -44,7 +44,7 @@ export function ApartmentTable({ rows, showBuilding, empty }: { rows: Apartment[
             <TableCell className="whitespace-nowrap text-right">{a.area} м²</TableCell>
             <TableCell className="text-right">{formatPercent(a.idealParts, 3)}</TableCell>
             <TableCell>{apartmentOwnerNames(data, a.id)}</TableCell>
-            <TableCell className="text-right">{apartmentResidents(data, a.id).length}</TableCell>
+            <TableCell className="text-right">{peopleCount(data, a)}</TableCell>
             <TableCell><StatusBadge status={APARTMENT_STATUS[a.status]} /></TableCell>
             <TableCell className="text-right"><Balance cents={apartmentBalance(data.ledger, a.id)} /></TableCell>
           </TableRow>

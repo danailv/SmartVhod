@@ -140,6 +140,18 @@ describe('charges', () => {
       state.feeRules[0] = { ...state.feeRules[0]!, calculationMethod: 'per_person', amountPerPerson: 100 }
       expect(waiting()[0]).toMatchObject({ total: 0, problem: expect.stringContaining('нула') })
     })
+
+    it('charges per person by the entered number, or else by the registered residents', () => {
+      state.feeRules[0] = { ...state.feeRules[0]!, calculationMethod: 'per_person', amountPerPerson: 100 }
+      const resident = { createdAt: '', updatedAt: '', firstName: 'А', lastName: 'Б', email: '', phone: '', residencyStatus: 'tenant' } as const
+      state.residents = [{ ...resident, id: 'r1', apartmentId: 'a1' }, { ...resident, id: 'r2', apartmentId: 'a2' }]
+      const amounts = () => waiting()[0]!.items.map((i) => [i.apartment.id, i.amount])
+      expect(amounts()).toEqual([['a1', 100], ['a2', 100]])
+      state.apartments[0] = { ...state.apartments[0]!, people: 4 }
+      expect(amounts()).toEqual([['a1', 400], ['a2', 100]])
+      state.apartments[1] = { ...state.apartments[1]!, people: 0 }
+      expect(amounts()).toEqual([['a1', 400]])
+    })
   })
 
   it('turns money paid for a cancelled charge into credit', () => {
@@ -153,6 +165,12 @@ describe('charges', () => {
     run((tx) => ops.generateAssessment(tx, { buildingId: 'b', feeTypeId: 'f', period: '2026-01', dueDate: '2026-01-31', split: { total: 10001, by: 'ideal_parts' } }))
     expect(service.getState().assessmentItems.map((i) => i.amount)).toEqual([6001, 4000])
     expect(sum(splitAmount(100, [1, 1, 1]), (p) => p)).toBe(100)
+  })
+
+  it('splits a total by the number of people', () => {
+    state.apartments = [2, 4, 24].map((people, i) => ({ ...state.apartments[0]!, id: `p${i}`, number: `${i}`, people }))
+    const { items } = ops.calculateAssessment(state, { buildingId: 'b', feeTypeId: 'f', period: '2026-01', dueDate: '2026-01-31', split: { total: 30000, by: 'per_person' } })
+    expect(items.map((i) => i.amount)).toEqual([2000, 4000, 24000])
   })
 
   it('pays the oldest charge first, or the chosen one', () => {

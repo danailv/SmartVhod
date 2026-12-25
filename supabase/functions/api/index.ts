@@ -147,6 +147,8 @@ function ownerApartments(state, ownerId) {
 	return state.apartments.filter((a) => ids.has(a.id));
 }
 const apartmentResidents = (state, apartmentId) => state.residents.filter((r) => r.apartmentId === apartmentId && isCurrent(r.moveInDate, r.moveOutDate));
+/** How many people the fees count: the number entered for the apartment, or else its registered residents */
+const peopleCount = (state, apartment) => apartment.people ?? apartmentResidents(state, apartment.id).length;
 /** Apartments that belong to the signed-in owner or resident */
 function userApartments(state, user) {
 	if (user.role === "owner" && user.ownerId) return ownerApartments(state, user.ownerId);
@@ -446,7 +448,7 @@ const DISTRIBUTION_TEXT = {
 function calculateAssessment(state, input) {
 	const apartments = state.apartments.filter((a) => a.buildingId === input.buildingId);
 	if (apartments.length === 0) throw new Error("В сградата няма апартаменти.");
-	const persons = (a) => apartmentResidents(state, a.id).length;
+	const persons = (a) => peopleCount(state, a);
 	let amounts;
 	let formula;
 	if (input.split) {
@@ -1857,6 +1859,7 @@ const apartment = object({
 	floor: z.number().int().min(-5).max(60),
 	area: z.number().positive().max(1e4),
 	idealParts: optional(z.number().positive().max(100)),
+	people: optional(z.number().int().min(0).max(100)),
 	type: keysOf(APARTMENT_TYPE),
 	status: keysOf(APARTMENT_STATUS)
 });

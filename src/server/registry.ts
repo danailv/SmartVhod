@@ -34,7 +34,7 @@ const optional = <T extends z.ZodType>(type: T) => type.optional()
 const building = object({ name: required, address: required, city: required, postalCode: line, totalFloors: z.number().int().min(1).max(60), managerId: optional(id) })
 const apartment = object({
   buildingId: id, number: required, floor: z.number().int().min(-5).max(60), area: z.number().positive().max(10_000),
-  idealParts: optional(z.number().positive().max(100)), type: keysOf(APARTMENT_TYPE), status: keysOf(APARTMENT_STATUS),
+  idealParts: optional(z.number().positive().max(100)), people: optional(z.number().int().min(0).max(100)), type: keysOf(APARTMENT_TYPE), status: keysOf(APARTMENT_STATUS),
 })
 const share = z.number().positive().max(100)
 const owner = object({

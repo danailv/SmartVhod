@@ -3,7 +3,7 @@ import type {
   Expense, FeeRates, FeeType, Meeting, NewRow, Ownership, Payment, PaymentAllocation, RecurringExpense, User, VoteChoice,
 } from '../types/entities'
 import type { Tx } from './tx'
-import { apartmentResidents, currentOwnerships, getLedger, itemDue, ownerApartments, ownerName, quorum, voteResult } from './selectors'
+import { currentOwnerships, getLedger, itemDue, ownerApartments, ownerName, peopleCount, quorum, voteResult } from './selectors'
 import { byNumber, currentPeriod, endOfPeriod, formatCurrency, formatPercent, formatPeriod, generateId, nextPeriod, splitAmount, sum, today } from './utils'
 
 /**
@@ -310,7 +310,7 @@ const DISTRIBUTION_TEXT: Record<Distribution, string> = {
 export function calculateAssessment(state: Tx['state'], input: AssessmentInput): { formula: string; items: { apartment: Apartment; amount: number }[] } {
   const apartments = state.apartments.filter((a) => a.buildingId === input.buildingId)
   if (apartments.length === 0) throw new Error('В сградата няма апартаменти.')
-  const persons = (a: Apartment) => apartmentResidents(state, a.id).length
+  const persons = (a: Apartment) => peopleCount(state, a)
 
   let amounts: number[]
   let formula: string
