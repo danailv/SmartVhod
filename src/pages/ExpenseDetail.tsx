@@ -29,7 +29,7 @@ export function ExpenseDetail() {
     const first = firstRepeat(expense)
     const answer = await confirm({
       title: 'Да се повтаря ли всеки месец?', confirmLabel: 'Повтаряй',
-      description: `На 1-во число всеки месец ще се добавя неплатен разход за ${formatCurrency(expense.totalAmount)}. ${first === currentPeriod() ? `Разходът за ${formatPeriod(first)} ще бъде добавен веднага.` : `Първият ще бъде за ${formatPeriod(first)}.`}`,
+      description: `На 1-во число всеки месец ще се добавя неплатен разход за ${formatCurrency(expense.totalAmount)}. ${first === currentPeriod() ? `Разходът за ${formatPeriod(first)} ще бъде добавен веднага.` : `Първият ще бъде за ${formatPeriod(first)}`}`,
     })
     if (answer !== undefined) await run('repeatExpense', [id], 'Разходът ще се добавя всеки месец')
   }

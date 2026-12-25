@@ -13,7 +13,7 @@ import { run } from '../lib/run'
 import { byNumber, currentPeriod, endOfPeriod, formatCurrency, formatPeriod, sum } from '../lib/utils'
 import { date, period as periodField } from '../lib/validation'
 
-/** Prepares all monthly fees at once. Nothing is charged before someone has checked the amounts. */
+/** Prepares all monthly fees at once. For the ones that are not charged automatically, so someone checks the amounts first. */
 export function MonthForm() {
   const data = useData()
   const navigate = useNavigate()

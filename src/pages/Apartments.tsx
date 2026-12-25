@@ -34,8 +34,8 @@ export function Apartments() {
     .sort((a, b) => a.buildingId.localeCompare(b.buildingId) || byNumber(a, b))
   const page = usePagination(rows)
 
-  const exportRows = () => downloadCsv(`apartamenti-${today()}`, ['Номер', 'Сграда', 'Етаж', 'Площ', 'Идеални части %', 'Собственик', 'Брой живущи', 'Салдо €'],
-    rows.map((a) => [a.number, buildingName(a.buildingId), String(a.floor), a.area, String(a.idealParts ?? '').replace('.', ','), apartmentOwnerNames(data, a.id), String(peopleCount(data, a)), apartmentBalance(data.ledger, a.id) / 100]))
+  const exportRows = () => downloadCsv(`apartamenti-${today()}`, ['Номер', 'Сграда', 'Етаж', 'Площ', 'Идеални части %', 'Собственик', 'Брой живущи', 'Брой кучета', 'Салдо €'],
+    rows.map((a) => [a.number, buildingName(a.buildingId), String(a.floor), a.area, String(a.idealParts ?? '').replace('.', ','), apartmentOwnerNames(data, a.id), String(peopleCount(data, a)), String(a.dogs ?? 0), apartmentBalance(data.ledger, a.id) / 100]))
 
   return (
     <div className="space-y-6">

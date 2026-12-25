@@ -393,26 +393,69 @@ function deleteFeeType(tx, id) {
 function calculateFee(method, rates, apartment, persons) {
 	const parts = {
 		fixed: rates.fixedAmount,
-		per_person: rates.amountPerPerson * persons,
+		per_person: rates.amountPerPerson * persons + (rates.amountPerDog ?? 0) * (apartment.dogs ?? 0),
 		ideal_parts: rates.amountPerIdealPart * (apartment.idealParts ?? 0),
 		area: rates.amountPerSqm * apartment.area
 	};
 	return Math.round(method === "hybrid" ? parts.fixed + parts.per_person + parts.ideal_parts + parts.area : parts[method]);
 }
-function saveFeeRule(tx, data, id) {
+/** Extraordinary fees and interest are charged once, all others every month */
+const isOneOff = (feeType) => feeType.category === "extraordinary" || feeType.category === "penalty";
+const wasCharged = (state, buildingId, feeTypeId, period) => state.assessments.some((a) => a.buildingId === buildingId && a.feeTypeId === feeTypeId && a.period === period);
+/** The first month that an automatic rule charges: this one, unless someone already charged it or took it back */
+function firstCharge(state, buildingId, feeType) {
+	if (!wasCharged(state, buildingId, feeType.id, currentPeriod())) return currentPeriod();
+	return isOneOff(feeType) ? void 0 : nextPeriod(currentPeriod());
+}
+/** @param automatic charge it now and then every month, without anyone having to do it */
+function saveFeeRule(tx, data, id, automatic = false) {
 	if (tx.state.feeRules.some((r) => r.buildingId === data.buildingId && r.feeTypeId === data.feeTypeId && r.id !== id)) throw new Error("За тази сграда и такса вече има правило. Редактирайте него.");
 	if (calculateFee(data.calculationMethod, data, {
 		idealParts: 1,
-		area: 1
+		area: 1,
+		dogs: 1
 	}, 1) <= 0) throw new Error("Въведете сума за избрания метод.");
 	const before = id ? tx.get("feeRules", id) : void 0;
-	const rule = id ? tx.update("feeRules", id, data) : tx.insert("feeRules", data);
+	const isSame = before?.buildingId === data.buildingId && before.feeTypeId === data.feeTypeId;
+	const start = automatic && data.isActive ? isSame && before.nextPeriod || firstCharge(tx.state, data.buildingId, tx.get("feeTypes", data.feeTypeId)) : void 0;
+	const row = {
+		...data,
+		nextPeriod: start
+	};
+	const rule = id ? tx.update("feeRules", id, row) : tx.insert("feeRules", row);
 	tx.log(before ? "update" : "create", "feeRules", {
 		id: rule.id,
 		name: tx.get("feeTypes", rule.feeTypeId).name,
 		buildingId: rule.buildingId
 	}, before && changes(before, rule));
+	addAutomaticCharges(tx);
 	return rule;
+}
+const hasChargesDue = (state) => state.feeRules.some((r) => r.nextPeriod !== void 0 && r.nextPeriod <= currentPeriod());
+/**
+* Charges the automatic fees up to this month, also for months when nobody opened the app.
+* Like the monthly expenses it runs before every request, so it must not fail. A fee that cannot be calculated
+* is not tried again for that month: it waits in "Такси за месеца" until someone has completed the data.
+*/
+function addAutomaticCharges(tx) {
+	for (const { id, buildingId, feeTypeId, nextPeriod: start } of tx.state.feeRules) {
+		if (!start || start > currentPeriod()) continue;
+		const feeType = tx.find("feeTypes", feeTypeId);
+		const once = !!feeType && isOneOff(feeType);
+		let period = start;
+		for (; period <= currentPeriod(); period = nextPeriod(period)) {
+			if (feeType?.isActive && !wasCharged(tx.state, buildingId, feeTypeId, period)) try {
+				generateAssessment(tx, {
+					buildingId,
+					feeTypeId,
+					period,
+					dueDate: endOfPeriod(currentPeriod())
+				});
+			} catch {}
+			if (once) break;
+		}
+		tx.update("feeRules", id, { nextPeriod: once ? void 0 : period });
+	}
 }
 function deleteFeeRule(tx, id) {
 	const rule = tx.get("feeRules", id);
@@ -426,14 +469,14 @@ function deleteFeeRule(tx, id) {
 function describeRates(method, rates) {
 	const parts = {
 		fixed: `${formatCurrency(rates.fixedAmount)} на обект`,
-		per_person: `${formatCurrency(rates.amountPerPerson)} на живущ`,
+		per_person: [(rates.amountPerPerson || !rates.amountPerDog) && `${formatCurrency(rates.amountPerPerson)} на живущ`, rates.amountPerDog && `${formatCurrency(rates.amountPerDog)} на куче`].filter(Boolean).join(" + "),
 		ideal_parts: `${formatCurrency(rates.amountPerIdealPart)} на 1% идеални части`,
 		area: `${formatCurrency(rates.amountPerSqm)} на кв.м`
 	};
 	if (method !== "hybrid") return parts[method];
 	return [
 		rates.fixedAmount && parts.fixed,
-		rates.amountPerPerson && parts.per_person,
+		(rates.amountPerPerson || rates.amountPerDog) && parts.per_person,
 		rates.amountPerIdealPart && parts.ideal_parts,
 		rates.amountPerSqm && parts.area
 	].filter(Boolean).join(" + ");
@@ -479,7 +522,7 @@ function calculateAssessment(state, input) {
 function generateAssessment(tx, input) {
 	const { buildingId, feeTypeId, period, dueDate } = input;
 	const feeType = tx.get("feeTypes", feeTypeId);
-	if (tx.state.assessments.some((a) => a.buildingId === buildingId && a.feeTypeId === feeTypeId && a.period === period && a.status !== "cancelled")) throw new Error(`„${feeType.name}“ вече е начислена за ${formatPeriod(period)}.`);
+	if (tx.state.assessments.some((a) => a.buildingId === buildingId && a.feeTypeId === feeTypeId && a.period === period && a.status !== "cancelled")) throw new Error(`„${feeType.name}“ вече е начислена за ${formatPeriod(period)}`);
 	const { formula, items } = calculateAssessment(tx.state, input);
 	const assessment = tx.insert("assessments", {
 		buildingId,
@@ -1860,6 +1903,7 @@ const apartment = object({
 	area: z.number().positive().max(1e4),
 	idealParts: optional(z.number().positive().max(100)),
 	people: optional(z.number().int().min(0).max(100)),
+	dogs: optional(z.number().int().min(0).max(20)),
 	type: keysOf(APARTMENT_TYPE),
 	status: keysOf(APARTMENT_STATUS)
 });
@@ -1911,6 +1955,7 @@ const feeRule = object({
 	isActive: flag,
 	fixedAmount: cents,
 	amountPerPerson: cents,
+	amountPerDog: optional(cents),
 	amountPerIdealPart: cents,
 	amountPerSqm: cents
 });
@@ -2135,7 +2180,11 @@ const OPERATIONS = {
 	}),
 	saveFeeRule: entry({
 		allowed: editor("fees"),
-		args: z.tuple([feeRule, optional(id$1)]),
+		args: z.tuple([
+			feeRule,
+			optional(id$1),
+			optional(flag)
+		]),
 		run: saveFeeRule
 	}),
 	deleteFeeRule: entry({
@@ -2547,7 +2596,11 @@ async function handle(backend, token, body) {
 		if (input.action !== "load" && input.action !== "requestAccess") throw new ApiError(403, "Заявката ви още не е одобрена.");
 		return reply();
 	}
-	if (hasMonthlyExpensesDue(snapshot.state)) await change((tx) => addMonthlyExpenses(new Tx(tx.state, SYSTEM)));
+	if (hasMonthlyExpensesDue(snapshot.state) || hasChargesDue(snapshot.state)) await change((tx) => {
+		const system = new Tx(tx.state, SYSTEM);
+		addMonthlyExpenses(system);
+		addAutomaticCharges(system);
+	});
 	if (user.mustChangePassword && input.action !== "load" && input.action !== "changePassword") throw new ApiError(403, "Първо сменете временната си парола.");
 	switch (input.action) {
 		case "load":

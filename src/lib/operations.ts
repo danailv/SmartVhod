@@ -249,26 +249,67 @@ export function deleteFeeType(tx: Tx, id: string) {
   tx.log('delete', 'feeTypes', feeType)
 }
 
-export function calculateFee(method: CalculationMethod, rates: FeeRates, apartment: Pick<Apartment, 'idealParts' | 'area'>, persons: number): number {
+export function calculateFee(method: CalculationMethod, rates: FeeRates, apartment: Pick<Apartment, 'idealParts' | 'area' | 'dogs'>, persons: number): number {
   const parts = {
     fixed: rates.fixedAmount,
-    per_person: rates.amountPerPerson * persons,
+    per_person: rates.amountPerPerson * persons + (rates.amountPerDog ?? 0) * (apartment.dogs ?? 0),
     ideal_parts: rates.amountPerIdealPart * (apartment.idealParts ?? 0),
     area: rates.amountPerSqm * apartment.area,
   }
   return Math.round(method === 'hybrid' ? parts.fixed + parts.per_person + parts.ideal_parts + parts.area : parts[method])
 }
 
-export function saveFeeRule(tx: Tx, data: NewRow<'feeRules'>, id?: string) {
+/** Extraordinary fees and interest are charged once, all others every month */
+export const isOneOff = (feeType: Pick<FeeType, 'category'>) => feeType.category === 'extraordinary' || feeType.category === 'penalty'
+
+const wasCharged = (state: Tx['state'], buildingId: string, feeTypeId: string, period: string) =>
+  state.assessments.some((a) => a.buildingId === buildingId && a.feeTypeId === feeTypeId && a.period === period)
+
+/** The first month that an automatic rule charges: this one, unless someone already charged it or took it back */
+export function firstCharge(state: Tx['state'], buildingId: string, feeType: FeeType): string | undefined {
+  if (!wasCharged(state, buildingId, feeType.id, currentPeriod())) return currentPeriod()
+  return isOneOff(feeType) ? undefined : nextPeriod(currentPeriod())
+}
+
+/** @param automatic charge it now and then every month, without anyone having to do it */
+export function saveFeeRule(tx: Tx, data: Omit<NewRow<'feeRules'>, 'nextPeriod'>, id?: string, automatic = false) {
   if (tx.state.feeRules.some((r) => r.buildingId === data.buildingId && r.feeTypeId === data.feeTypeId && r.id !== id)) {
     throw new Error('За тази сграда и такса вече има правило. Редактирайте него.')
   }
-  if (calculateFee(data.calculationMethod, data, { idealParts: 1, area: 1 }, 1) <= 0) throw new Error('Въведете сума за избрания метод.')
+  if (calculateFee(data.calculationMethod, data, { idealParts: 1, area: 1, dogs: 1 }, 1) <= 0) throw new Error('Въведете сума за избрания метод.')
   const before = id ? tx.get('feeRules', id) : undefined
-  const rule = id ? tx.update('feeRules', id, data) : tx.insert('feeRules', data)
+  const isSame = before?.buildingId === data.buildingId && before.feeTypeId === data.feeTypeId
+  const start = automatic && data.isActive ? (isSame && before.nextPeriod) || firstCharge(tx.state, data.buildingId, tx.get('feeTypes', data.feeTypeId)) : undefined
+  const row = { ...data, nextPeriod: start }
+  const rule = id ? tx.update('feeRules', id, row) : tx.insert('feeRules', row)
   tx.log(before ? 'update' : 'create', 'feeRules', { id: rule.id, name: tx.get('feeTypes', rule.feeTypeId).name, buildingId: rule.buildingId },
     before && changes(before, rule))
+  addAutomaticCharges(tx)
   return rule
+}
+
+export const hasChargesDue = (state: AppState) => state.feeRules.some((r) => r.nextPeriod !== undefined && r.nextPeriod <= currentPeriod())
+
+/**
+ * Charges the automatic fees up to this month, also for months when nobody opened the app.
+ * Like the monthly expenses it runs before every request, so it must not fail. A fee that cannot be calculated
+ * is not tried again for that month: it waits in "Такси за месеца" until someone has completed the data.
+ */
+export function addAutomaticCharges(tx: Tx) {
+  for (const { id, buildingId, feeTypeId, nextPeriod: start } of tx.state.feeRules) {
+    if (!start || start > currentPeriod()) continue
+    const feeType = tx.find('feeTypes', feeTypeId)
+    const once = !!feeType && isOneOff(feeType)
+    let period = start
+    for (; period <= currentPeriod(); period = nextPeriod(period)) {
+      if (feeType?.isActive && !wasCharged(tx.state, buildingId, feeTypeId, period)) {
+        // Nobody could see a missed month's charge in time, so it is due with this month's
+        try { generateAssessment(tx, { buildingId, feeTypeId, period, dueDate: endOfPeriod(currentPeriod()) }) } catch { /* see above */ }
+      }
+      if (once) break
+    }
+    tx.update('feeRules', id, { nextPeriod: once ? undefined : period })
+  }
 }
 
 export function deleteFeeRule(tx: Tx, id: string) {
@@ -291,13 +332,16 @@ export interface AssessmentInput {
 export function describeRates(method: CalculationMethod, rates: FeeRates): string {
   const parts = {
     fixed: `${formatCurrency(rates.fixedAmount)} на обект`,
-    per_person: `${formatCurrency(rates.amountPerPerson)} на живущ`,
+    per_person: [
+      (rates.amountPerPerson || !rates.amountPerDog) && `${formatCurrency(rates.amountPerPerson)} на живущ`,
+      rates.amountPerDog && `${formatCurrency(rates.amountPerDog)} на куче`,
+    ].filter(Boolean).join(' + '),
     ideal_parts: `${formatCurrency(rates.amountPerIdealPart)} на 1% идеални части`,
     area: `${formatCurrency(rates.amountPerSqm)} на кв.м`,
   }
   if (method !== 'hybrid') return parts[method]
   return [
-    rates.fixedAmount && parts.fixed, rates.amountPerPerson && parts.per_person,
+    rates.fixedAmount && parts.fixed, (rates.amountPerPerson || rates.amountPerDog) && parts.per_person,
     rates.amountPerIdealPart && parts.ideal_parts, rates.amountPerSqm && parts.area,
   ].filter(Boolean).join(' + ')
 }
@@ -339,7 +383,7 @@ export function generateAssessment(tx: Tx, input: AssessmentInput) {
   const { buildingId, feeTypeId, period, dueDate } = input
   const feeType = tx.get('feeTypes', feeTypeId)
   if (tx.state.assessments.some((a) => a.buildingId === buildingId && a.feeTypeId === feeTypeId && a.period === period && a.status !== 'cancelled')) {
-    throw new Error(`„${feeType.name}“ вече е начислена за ${formatPeriod(period)}.`)
+    throw new Error(`„${feeType.name}“ вече е начислена за ${formatPeriod(period)}`)
   }
   const { formula, items } = calculateAssessment(tx.state, input)
   const assessment = tx.insert('assessments', { buildingId, feeTypeId, period, dueDate, status: 'published', formula })
@@ -359,16 +403,17 @@ export interface MonthlyFee {
   problem?: string
   /** Someone already took it back for this month, so it is not suggested again */
   wasCancelled: boolean
+  isAutomatic: boolean
 }
 
 /** The fees with an active rule that are not charged yet for a month. One-off fees are left out. */
 export function monthlyFees(state: Tx['state'], buildingId: string, period: string): MonthlyFee[] {
   return state.feeRules.filter((r) => r.buildingId === buildingId && r.isActive).flatMap((rule) => {
     const feeType = state.feeTypes.find((f) => f.id === rule.feeTypeId)
-    if (!feeType?.isActive || feeType.category === 'extraordinary' || feeType.category === 'penalty') return []
+    if (!feeType?.isActive || isOneOff(feeType)) return []
     const charged = state.assessments.filter((a) => a.buildingId === buildingId && a.feeTypeId === feeType.id && a.period === period)
     if (charged.some((a) => a.status !== 'cancelled')) return []
-    const fee = { feeType, wasCancelled: charged.length > 0 }
+    const fee = { feeType, wasCancelled: charged.length > 0, isAutomatic: rule.nextPeriod !== undefined }
     try {
       const { formula, items } = calculateAssessment(state, { buildingId, feeTypeId: feeType.id, period, dueDate: '' })
       return [{ ...fee, formula, items, total: sum(items, (i) => i.amount) }]

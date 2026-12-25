@@ -98,7 +98,7 @@ export function ApartmentDetail() {
         <TabsContent value="info">
           <Card><CardContent className="pt-4 sm:pt-6"><DetailList items={[
             ['Сграда', building?.name], ['Етаж', String(apartment.floor)],
-            ['Площ', `${apartment.area} м²`], ['Идеални части', formatPercent(apartment.idealParts, 4)], ['Брой живущи', String(peopleCount(data, apartment))], ['Вид', APARTMENT_TYPE[apartment.type]],
+            ['Площ', `${apartment.area} м²`], ['Идеални части', formatPercent(apartment.idealParts, 4)], ['Брой живущи', String(peopleCount(data, apartment))], ['Брой кучета', String(apartment.dogs ?? 0)], ['Вид', APARTMENT_TYPE[apartment.type]],
           ]} /></CardContent></Card>
         </TabsContent>
       </Tabs>

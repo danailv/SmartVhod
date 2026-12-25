@@ -315,6 +315,24 @@ describe('several people at once', () => {
   })
 })
 
+describe('automatic fees', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('are switched on by a manager and then charged once, whoever comes first', async () => {
+    const { id, createdAt: _c, updatedAt: _u, ...rule } = db.state().feeRules[0]!
+    const own = (period?: string) => db.state().assessments.filter((a) => a.feeTypeId === rule.feeTypeId && (!period || a.period === period))
+    await expect(call(token.cashier, 'saveFeeRule', rule, id, true)).rejects.toMatchObject({ status: 403 })
+    await call(token.property_manager, 'saveFeeRule', rule, id, true)
+    const count = own().length
+    const [year, month] = db.state().feeRules[0]!.nextPeriod!.split('-').map(Number)
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(Date.UTC(year!, month! - 1, 2)) })
+    await Promise.all([token.owner, token.cashier, token.auditor].map((who) => view(who)))
+    expect(own()).toHaveLength(count + 1)
+    expect(own(db.state().assessments.at(-1)!.period)).toHaveLength(1)
+    expect(db.state().auditLogs.filter((l) => l.userId === 'system' && l.entityType === 'assessments')).toHaveLength(1)
+  })
+})
+
 describe('monthly expenses', () => {
   afterEach(() => { vi.useRealTimers() })
 

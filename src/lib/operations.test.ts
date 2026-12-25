@@ -208,6 +208,82 @@ describe('accounts', () => {
   })
 })
 
+describe('automatic fees', () => {
+  const on = (day: string) => vi.setSystemTime(new Date(`${day}T10:00:00Z`))
+  beforeEach(() => { vi.useFakeTimers(); on('2026-01-20'); state.feeRules = [] })
+  afterEach(() => { vi.useRealTimers() })
+  const rule = { buildingId: 'b', feeTypeId: 'f', calculationMethod: 'fixed', isActive: true, fixedAmount: 3000, amountPerPerson: 0, amountPerIdealPart: 0, amountPerSqm: 0 } as const
+  const save = (extra = {}, id?: string, automatic = true) => run((tx) => ops.saveFeeRule(tx, { ...rule, ...extra }, id, automatic))
+  const newMonth = () => run((tx) => ops.addAutomaticCharges(tx))
+  const charged = () => service.getState().assessments.map((a) => [a.period, a.dueDate])
+  const next = () => service.getState().feeRules[0]!.nextPeriod
+
+  it('are charged when the rule is created and then once every month', () => {
+    save()
+    expect(charged()).toEqual([['2026-01', '2026-01-31']])
+    expect(ledger().debtByApartment.get('a1')).toBe(3000)
+    newMonth()
+    expect(ops.hasChargesDue(service.getState())).toBe(false)
+    on('2026-03-02')
+    expect(ops.hasChargesDue(service.getState())).toBe(true)
+    newMonth()
+    newMonth()
+    // February was missed by everyone, so it is not overdue from the start
+    expect(charged()).toEqual([['2026-01', '2026-01-31'], ['2026-02', '2026-03-31'], ['2026-03', '2026-03-31']])
+    expect(next()).toBe('2026-04')
+  })
+
+  it('stay with the manager unless the rule says so', () => {
+    const { id } = save({}, undefined, false)
+    on('2026-02-02')
+    newMonth()
+    expect(charged()).toEqual([])
+    save({}, id)
+    expect(charged()).toEqual([['2026-02', '2026-02-28']])
+    save({ isActive: false }, id)
+    on('2026-05-02')
+    newMonth()
+    expect(charged()).toHaveLength(1)
+    save({}, id)
+    expect(charged().map(([period]) => period)).toEqual(['2026-02', '2026-05'])
+  })
+
+  it('are not charged twice, or again after someone took them back', () => {
+    const { id } = save({}, undefined, false)
+    const { id: assessment } = charge('2026-01')
+    save({}, id)
+    expect([charged().length, next()]).toEqual([1, '2026-02'])
+    run((tx) => ops.cancelAssessment(tx, assessment, 'Грешка'))
+    save({ fixedAmount: 4000 }, id)
+    newMonth()
+    expect([charged().length, next()]).toEqual([1, '2026-02'])
+  })
+
+  it('charge an extraordinary fee once', () => {
+    state.feeTypes[0] = { ...state.feeTypes[0]!, category: 'extraordinary' }
+    const { id } = save()
+    on('2026-02-02')
+    newMonth()
+    expect([charged().length, next()]).toEqual([1, undefined])
+    save({}, id, false)
+    expect(charged()).toHaveLength(1)
+  })
+
+  it('never fail: a fee that cannot be calculated waits for a person', () => {
+    state.apartments = state.apartments.map((a) => ({ ...a, idealParts: undefined }))
+    save({ calculationMethod: 'ideal_parts', amountPerIdealPart: 100 })
+    expect([charged().length, next()]).toEqual([0, '2026-02'])
+    expect(ops.monthlyFees(service.getState(), 'b', '2026-01')[0]).toMatchObject({ isAutomatic: true, problem: expect.any(String) })
+  })
+
+  it('count dogs with their own price', () => {
+    state.apartments = [{ ...state.apartments[0]!, people: 2, dogs: 2 }, { ...state.apartments[1]!, people: 1 }]
+    save({ calculationMethod: 'per_person', amountPerPerson: 500, amountPerDog: 300 })
+    expect(service.getState().assessmentItems.map((i) => i.amount)).toEqual([1600, 500])
+    expect(service.getState().assessments[0]!.formula).toMatch(/на живущ \+ .*на куче/)
+  })
+})
+
 describe('monthly expenses', () => {
   const on = (day: string) => vi.setSystemTime(new Date(`${day}T10:00:00Z`))
   beforeEach(() => { vi.useFakeTimers(); on('2026-01-20') })
