@@ -14,7 +14,7 @@ import { byNumber, currentPeriod, endOfPeriod, formatCurrency, formatPercent, fo
 // The draft state keeps changing during an operation, so a cached ledger would be stale.
 const ledgerOf = (tx: Tx) => getLedger({ ...tx.state })
 
-function changes(before: object, after: object) {
+export function changes(before: object, after: object) {
   const oldValues: Record<string, unknown> = {}
   const newValues: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(after)) {
@@ -26,12 +26,18 @@ function changes(before: object, after: object) {
   return { oldValues, newValues }
 }
 
-function nextNumber(rows: { number: string }[], prefix: string): string {
-  const last = rows.reduce((max, row) => Math.max(max, Number(row.number.replace(/\D/g, '')) || 0), 0)
+function nextNumber(used: string[], prefix: string): string {
+  const last = used.reduce((max, number) => Math.max(max, Number(number.replace(/\D/g, '')) || 0), 0)
   return `${prefix}-${String(last + 1).padStart(5, '0')}`
 }
 
-function requirePositive(amount: number) {
+/** A deleted record keeps its number, so the audit log never speaks of two records with the same one */
+const usedNumbers = (tx: Tx, kind: 'payments' | 'expenses') => [
+  ...tx.state[kind].map((row) => row.number),
+  ...tx.state.auditLogs.filter((l) => l.entityType === kind && l.action === 'delete').map((l) => String(l.oldValues?.number ?? '')),
+]
+
+export function requirePositive(amount: number) {
   if (!Number.isInteger(amount) || amount <= 0) throw new Error('Сумата трябва да е по-голяма от нула.')
 }
 
@@ -72,7 +78,7 @@ export function deleteBuilding(tx: Tx, id: string) {
 
 // ─── Apartments, owners, residents ───────────────────────────────────────────
 
-const apartmentName = (apartment: Apartment) => `Апартамент ${apartment.number}`
+export const apartmentName = (apartment: Apartment) => `Апартамент ${apartment.number}`
 
 function checkShares(tx: Tx, apartmentId: string) {
   const total = sum(currentOwnerships(tx.state, apartmentId), (o) => o.share)
@@ -283,7 +289,7 @@ export function saveFee(tx: Tx, { name, description, category, repeat, ...price 
 
   const start = firstSending(tx.state, repeat, id)
   const type = { name, description, category, defaultCalculationMethod: price.calculationMethod, isActive: before ? isFeeActive(before, oldRule) : true }
-  const feeType = before ? tx.update('feeTypes', before.id, type) : tx.insert('feeTypes', { ...type, code: nextNumber(tx.state.feeTypes.map((f) => ({ number: f.code })), 'ТАКСА') })
+  const feeType = before ? tx.update('feeTypes', before.id, type) : tx.insert('feeTypes', { ...type, code: nextNumber(tx.state.feeTypes.map((f) => f.code), 'ТАКСА') })
   const row = { ...price, buildingId: building.id, feeTypeId: feeType.id, isActive: true, nextPeriod: start }
   const rule = oldRule ? tx.update('feeRules', oldRule.id, row) : tx.insert('feeRules', row)
   tx.log(before ? 'update' : 'create', 'feeTypes', { id: feeType.id, name, buildingId: building.id }, before && changes({ ...oldRule, ...before }, { ...rule, ...feeType }))
@@ -507,7 +513,7 @@ export function openCharges(state: Tx['state'], ledger: ReturnType<typeof getLed
 }
 
 /** Uses unallocated money to pay the oldest charges. */
-function allocateCredit(tx: Tx, apartmentId: string) {
+export function allocateCredit(tx: Tx, apartmentId: string) {
   const charges = openCharges(tx.state, ledgerOf(tx), apartmentId)
   const payments = tx.state.payments
     .filter((p) => p.apartmentId === apartmentId && p.status === 'completed')
@@ -529,7 +535,7 @@ function allocateCredit(tx: Tx, apartmentId: string) {
   }
 }
 
-function requireAccount(tx: Tx, accountId: string, buildingId: string): CashAccount {
+export function requireAccount(tx: Tx, accountId: string, buildingId: string): CashAccount {
   const account = tx.get('cashAccounts', accountId)
   if (account.buildingId !== buildingId) throw new Error('Сметката е на друга сграда.')
   if (!account.isActive) throw new Error(`„${account.name}“ е деактивирана.`)
@@ -564,7 +570,7 @@ export function registerPayment(tx: Tx, input: PaymentInput) {
 
   const payment = tx.insert('payments', {
     ...input,
-    number: nextNumber(tx.state.payments, 'ПЛ'),
+    number: nextNumber(usedNumbers(tx, 'payments'), 'ПЛ'),
     buildingId: apartment.buildingId,
     status: 'completed',
     allocations,
@@ -585,7 +591,7 @@ export function registerPayment(tx: Tx, input: PaymentInput) {
   return tx.get('payments', payment.id)
 }
 
-/** Payments are never deleted. The original stays and an opposite transaction is added. */
+/** The original stays and an opposite transaction is added. Only an administrator can delete a payment, see admin.ts. */
 export function stornoPayment(tx: Tx, id: string, reason: string) {
   const payment = tx.get('payments', id)
   if (payment.status === 'storno') throw new Error('Плащането вече е сторнирано.')
@@ -623,7 +629,7 @@ export function saveExpense(tx: Tx, input: ExpenseInput, id?: string, monthly = 
   if (before && before.status !== 'pending') throw new Error('Само неплатен разход може да се редактира.')
   const expense = id
     ? tx.update('expenses', id, data)
-    : tx.insert('expenses', { ...data, number: nextNumber(tx.state.expenses, 'РЗ'), status: 'pending' })
+    : tx.insert('expenses', { ...data, number: nextNumber(usedNumbers(tx, 'expenses'), 'РЗ'), status: 'pending' })
   tx.log(before ? 'update' : 'create', 'expenses', { id: expense.id, name: `${expense.number}, ${expense.description}`, buildingId: expense.buildingId },
     before ? changes(before, expense) : { newValues: { total: expense.totalAmount } })
   if (monthly) repeatExpense(tx, expense.id)
@@ -683,7 +689,7 @@ export function addMonthlyExpenses(tx: Tx) {
       const expense = tx.insert('expenses', {
         buildingId, supplierId, cashAccountId, amount, vatAmount, category, description, totalAmount: amount + vatAmount,
         date: `${period}-01`, dueDate: dueDay ? `${period}-${String(Math.min(dueDay, lastDay)).padStart(2, '0')}` : undefined,
-        number: nextNumber(tx.state.expenses, 'РЗ'), status: 'pending', recurringId: recurring.id,
+        number: nextNumber(usedNumbers(tx, 'expenses'), 'РЗ'), status: 'pending', recurringId: recurring.id,
       })
       tx.log('create', 'expenses', { id: expense.id, name: `${expense.number}, ${description}`, buildingId }, { newValues: { total: expense.totalAmount } })
     }

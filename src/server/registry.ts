@@ -5,6 +5,7 @@ import {
   COMPLAINT_STATUS, DISTRIBUTION, DOCUMENT_ACCESS, DOCUMENT_CATEGORY, EXPENSE_CATEGORY, FEE_CATEGORY, MAJORITY, MEETING_TYPE, PAYMENT_METHOD,
   QUORUM, RESIDENCY, ROLE, VOTE,
 } from '../lib/labels'
+import * as admin from '../lib/admin'
 import * as ops from '../lib/operations'
 import { canEdit, canView, type Section } from '../lib/permissions'
 import type { Tx } from '../lib/tx'
@@ -60,6 +61,9 @@ const payment = object({
   apartmentId: id, payerName: required, amount: cents, paymentDate: day, paymentMethod: keysOf(PAYMENT_METHOD), reference: optional(line), cashAccountId: id,
   allocations: optional(z.array(z.object({ assessmentItemId: id, amount: cents })).max(1000)),
 })
+const paymentEdit = object({ payerName: required, amount: cents, paymentDate: day, paymentMethod: keysOf(PAYMENT_METHOD), reference: optional(line), cashAccountId: id })
+const cashIncome = object({ cashAccountId: id, amount: cents, date: day, description: required })
+const reason = z.string().trim().min(1, 'Въведете причина.').max(300)
 const expense = object({
   buildingId: id, supplierId: optional(id), cashAccountId: id, amount: cents, vatAmount: cents, date: day, dueDate: optional(day),
   category: keysOf(EXPENSE_CATEGORY), description: required, invoiceNumber: optional(line),
@@ -167,6 +171,13 @@ export const OPERATIONS = {
   }),
   updateComplaint: entry({ allowed: editor('complaints'), args: z.tuple([id, keysOf(COMPLAINT_STATUS), long]), run: ops.updateComplaint }),
   deleteDocument: entry({ allowed: editor('documents'), args: z.tuple([id]), run: ops.deleteDocument }),
+
+  // The admin panel. Each of these leaves a line in the audit log.
+  deleteForever: entry({ allowed: editor('users'), args: z.tuple([z.enum(admin.DELETABLE), z.array(id).min(1).max(1000), reason]), run: admin.deleteForever }),
+  editPayment: entry({ allowed: editor('users'), args: z.tuple([id, paymentEdit, reason]), run: admin.editPayment }),
+  registerCash: entry({ allowed: editor('users'), args: z.tuple([cashIncome]), run: admin.registerCash }),
+  clearOldHistory: entry({ allowed: editor('users'), args: z.tuple([]), run: admin.clearOldHistory }),
+  repairData: entry({ allowed: editor('users'), args: z.tuple([]), run: admin.repairData }),
 
   setUserActive: entry({ allowed: editor('users'), args: z.tuple([id, flag]), run: ops.setUserActive }),
   saveProfile: entry({ allowed: () => true, args: z.tuple([object({ name: required, phone: optional(line) })]), run: ops.saveProfile }),
