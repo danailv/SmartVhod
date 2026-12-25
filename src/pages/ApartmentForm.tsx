@@ -19,6 +19,7 @@ const schema = z.object({
   floor: integer(-5, 60),
   area: number(1, 10000),
   idealParts: optionalNumber(0.0001, 100, 'Въведете процент между 0 и 100'),
+  people: z.union([z.literal('').transform(() => undefined), integer(0, 100)]),
   type: z.enum(['residential', 'commercial', 'office', 'garage', 'storage']),
   status: z.enum(['occupied', 'vacant', 'renovation']),
   owners: z.array(z.object({ ownerId: choice('Изберете собственик'), share: number(0.01, 100, 'Процент до 100') })),
@@ -36,7 +37,7 @@ export function ApartmentForm() {
     defaultValues: {
       buildingId: apartment?.buildingId ?? params.get('building') ?? (buildingOptions.length === 1 ? buildingOptions[0]!.value : ''),
       number: apartment?.number ?? '', floor: apartment?.floor ?? 1,
-      area: apartment?.area ?? '', idealParts: apartment?.idealParts ?? '', type: apartment?.type ?? 'residential', status: apartment?.status ?? 'occupied',
+      area: apartment?.area ?? '', idealParts: apartment?.idealParts ?? '', people: apartment?.people ?? '', type: apartment?.type ?? 'residential', status: apartment?.status ?? 'occupied',
       owners: apartment ? currentOwnerships(data, apartment.id).map((o) => ({ ownerId: o.ownerId, share: o.share as unknown })) : [],
     },
   })
@@ -59,6 +60,7 @@ export function ApartmentForm() {
         <FormInput name="floor" label="Етаж" type="number" />
         <FormInput name="area" label="Площ (м²)" type="number" step="0.01" min={1} />
         <FormInput name="idealParts" label="Идеални части (%)" type="number" step="0.0001" min={0} hint="По избор. Ако не ги знаете, оставете празно и ги изчислете, когато добавите всички апартаменти." />
+        <FormInput name="people" label="Брой живущи" type="number" min={0} hint="За таксите на живущ. Ако е празно, се броят хората, вписани в „Живущи“." />
         <FormSelect name="type" label="Вид" options={optionsOf(APARTMENT_TYPE)} />
         <FormSelect name="status" label="Статус" options={optionsOf(APARTMENT_STATUS)} />
       </FormGrid>

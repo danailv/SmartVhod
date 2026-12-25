@@ -129,6 +129,10 @@ export function ownerApartments(state: Pick<AppState, 'ownerships' | 'apartments
 export const apartmentResidents = (state: Pick<AppState, 'residents'>, apartmentId: string) =>
   state.residents.filter((r) => r.apartmentId === apartmentId && isCurrent(r.moveInDate, r.moveOutDate))
 
+/** How many people the fees count: the number entered for the apartment, or else its registered residents */
+export const peopleCount = (state: Pick<AppState, 'residents'>, apartment: Apartment): number =>
+  apartment.people ?? apartmentResidents(state, apartment.id).length
+
 /** Apartments that belong to the signed-in owner or resident */
 export function userApartments(state: Pick<AppState, 'ownerships' | 'apartments' | 'residents'>, user: User): Apartment[] {
   if (user.role === 'owner' && user.ownerId) return ownerApartments(state, user.ownerId)

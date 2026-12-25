@@ -11,7 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { useData, useUser } from '../contexts/AuthContext'
 import { ACQUISITION, APARTMENT_STATUS, APARTMENT_TYPE, RESIDENCY } from '../lib/labels'
 import { run } from '../lib/run'
-import { apartmentBalance, ownerName } from '../lib/selectors'
+import { apartmentBalance, ownerName, peopleCount } from '../lib/selectors'
 import { formatCurrency, formatDate, formatPercent } from '../lib/utils'
 
 export function ApartmentDetail() {
@@ -98,7 +98,7 @@ export function ApartmentDetail() {
         <TabsContent value="info">
           <Card><CardContent className="pt-4 sm:pt-6"><DetailList items={[
             ['Сграда', building?.name], ['Етаж', String(apartment.floor)],
-            ['Площ', `${apartment.area} м²`], ['Идеални части', formatPercent(apartment.idealParts, 4)], ['Вид', APARTMENT_TYPE[apartment.type]],
+            ['Площ', `${apartment.area} м²`], ['Идеални части', formatPercent(apartment.idealParts, 4)], ['Брой живущи', String(peopleCount(data, apartment))], ['Вид', APARTMENT_TYPE[apartment.type]],
           ]} /></CardContent></Card>
         </TabsContent>
       </Tabs>

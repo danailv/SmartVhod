@@ -52,6 +52,8 @@ export interface Apartment extends Base {
   area: number
   /** Percent of the building's common parts, e.g. 3.3838. Empty until someone enters or calculates it. */
   idealParts?: number
+  /** How many people live there. Empty means that the registered residents are counted. */
+  people?: number
   type: ApartmentType
   status: ApartmentStatus
 }

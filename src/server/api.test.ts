@@ -283,6 +283,16 @@ describe('what each person can change', () => {
     expect(db.state().apartments.reduce((total, a) => total + a.idealParts!, 0)).toBeCloseTo(100, 6)
   })
 
+  it('saves how many people live in an apartment, and clears it again', async () => {
+    const { id, createdAt: _c, updatedAt: _u, ...apartment } = db.state().apartments[0]!
+    const people = () => db.state().apartments.find((a) => a.id === id)!.people
+    await call(token.property_manager, 'saveApartment', { ...apartment, people: 3 }, [], id)
+    expect(people()).toBe(3)
+    await expect(call(token.property_manager, 'saveApartment', { ...apartment, people: 1.5 }, [], id)).rejects.toThrow()
+    await call(token.property_manager, 'saveApartment', apartment, [], id)
+    expect(people()).toBeUndefined()
+  })
+
   it('allows one building with any number of apartments', async () => {
     const { id: _id, createdAt: _c, updatedAt: _u, ...building } = db.state().buildings[0]!
     await expect(call(token.system_admin, 'saveBuilding', { ...building, managerId: undefined })).rejects.toThrow('вече')
