@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { AppState, EntityKey, User } from '../types/entities'
-import { addDocument, addMonthlyExpenses, approveUser, hasMonthlyExpensesDue, rejectUser, requestAccess, saveUser } from '../lib/operations'
+import { addAutomaticCharges, addDocument, addMonthlyExpenses, approveUser, hasChargesDue, hasMonthlyExpensesDue, rejectUser, requestAccess, saveUser } from '../lib/operations'
 import { canEdit } from '../lib/permissions'
 import { scopeState } from '../lib/scope'
 import { applyOperation, emptyState, parseState, Tx, type Actor } from '../lib/tx'
@@ -175,8 +175,14 @@ export async function handle(backend: Backend, token: string, body: unknown): Pr
     if (input.action !== 'load' && input.action !== 'requestAccess') throw new ApiError(403, 'Заявката ви още не е одобрена.')
     return reply()
   }
-  // Nothing runs on its own here, so whoever comes first in a new month adds its expenses
-  if (hasMonthlyExpensesDue(snapshot.state)) await change((tx) => addMonthlyExpenses(new Tx(tx.state, SYSTEM)))
+  // Nothing runs on its own here, so whoever comes first in a new month adds its expenses and fees
+  if (hasMonthlyExpensesDue(snapshot.state) || hasChargesDue(snapshot.state)) {
+    await change((tx) => {
+      const system = new Tx(tx.state, SYSTEM)
+      addMonthlyExpenses(system)
+      addAutomaticCharges(system)
+    })
+  }
   if (user.mustChangePassword && input.action !== 'load' && input.action !== 'changePassword') throw new ApiError(403, 'Първо сменете временната си парола.')
 
   switch (input.action) {

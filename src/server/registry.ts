@@ -34,7 +34,7 @@ const optional = <T extends z.ZodType>(type: T) => type.optional()
 const building = object({ name: required, address: required, city: required, postalCode: line, totalFloors: z.number().int().min(1).max(60), managerId: optional(id) })
 const apartment = object({
   buildingId: id, number: required, floor: z.number().int().min(-5).max(60), area: z.number().positive().max(10_000),
-  idealParts: optional(z.number().positive().max(100)), people: optional(z.number().int().min(0).max(100)), type: keysOf(APARTMENT_TYPE), status: keysOf(APARTMENT_STATUS),
+  idealParts: optional(z.number().positive().max(100)), people: optional(z.number().int().min(0).max(100)), dogs: optional(z.number().int().min(0).max(20)), type: keysOf(APARTMENT_TYPE), status: keysOf(APARTMENT_STATUS),
 })
 const share = z.number().positive().max(100)
 const owner = object({
@@ -49,7 +49,7 @@ const resident = object({
 const feeType = object({ code: required, name: required, description: optional(line), category: keysOf(FEE_CATEGORY), defaultCalculationMethod: keysOf(CALCULATION), isActive: flag })
 const feeRule = object({
   buildingId: id, feeTypeId: id, calculationMethod: keysOf(CALCULATION), isActive: flag,
-  fixedAmount: cents, amountPerPerson: cents, amountPerIdealPart: cents, amountPerSqm: cents,
+  fixedAmount: cents, amountPerPerson: cents, amountPerDog: optional(cents), amountPerIdealPart: cents, amountPerSqm: cents,
 })
 const period = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)
 const month = object({ buildingId: id, period, dueDate: day, fees: z.array(z.object({ feeTypeId: id, total: cents })).min(1).max(100) })
@@ -125,7 +125,7 @@ export const OPERATIONS = {
 
   saveFeeType: entry({ allowed: editor('fees'), args: z.tuple([feeType, optional(id)]), run: ops.saveFeeType }),
   deleteFeeType: entry({ allowed: editor('fees'), args: z.tuple([id]), run: ops.deleteFeeType }),
-  saveFeeRule: entry({ allowed: editor('fees'), args: z.tuple([feeRule, optional(id)]), run: ops.saveFeeRule }),
+  saveFeeRule: entry({ allowed: editor('fees'), args: z.tuple([feeRule, optional(id), optional(flag)]), run: ops.saveFeeRule }),
   deleteFeeRule: entry({ allowed: editor('fees'), args: z.tuple([id]), run: ops.deleteFeeRule }),
   generateAssessment: entry({ allowed: editor('assessments'), args: z.tuple([assessment]), run: ops.generateAssessment }),
   generateMonth: entry({ allowed: editor('assessments'), args: z.tuple([month]), run: ops.generateMonth }),

@@ -54,6 +54,7 @@ export interface Apartment extends Base {
   idealParts?: number
   /** How many people live there. Empty means that the registered residents are counted. */
   people?: number
+  dogs?: number
   type: ApartmentType
   status: ApartmentStatus
 }
@@ -118,6 +119,8 @@ export interface FeeRates {
   fixedAmount: number
   /** per resident */
   amountPerPerson: number
+  /** per dog, together with the amount per resident. Missing in older rules. */
+  amountPerDog?: number
   /** per 1% ideal parts */
   amountPerIdealPart: number
   /** per square metre */
@@ -129,6 +132,8 @@ export interface FeeRule extends Base, FeeRates {
   feeTypeId: string
   calculationMethod: CalculationMethod
   isActive: boolean
+  /** The next month to charge on its own, e.g. '2026-02'. Empty when a person has to charge it. */
+  nextPeriod?: string
 }
 
 export interface Assessment extends Base {

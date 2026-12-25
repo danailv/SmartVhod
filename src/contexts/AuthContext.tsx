@@ -44,13 +44,13 @@ export function useUser() {
   }
 }
 
-/** This month's fees that still wait to be charged. Empty for people who cannot charge them. */
+/** This month's fees that still wait to be charged, also automatic ones that could not be calculated. Empty for people who cannot charge them. */
 export function useWaitingFees() {
   const data = useData()
   const { canEdit } = useUser()
   const building = data.buildings[0]
   if (!building || !canEdit('assessments')) return []
-  return monthlyFees(data, building.id, currentPeriod()).filter((fee) => !fee.problem && !fee.wasCancelled)
+  return monthlyFees(data, building.id, currentPeriod()).filter((fee) => (!fee.problem || fee.isAutomatic) && !fee.wasCancelled)
 }
 
 /** Everything the signed-in user may see, plus the calculated balances. */
