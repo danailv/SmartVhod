@@ -450,3 +450,53 @@ describe('the admin panel', () => {
     expect((await view(token.auditor)).auditLogs.find((l) => l.entityId === id && l.action === 'delete')).toMatchObject({ oldValues: { number }, newValues: { reason: 'двойно' } })
   })
 })
+
+describe('emails', () => {
+  const announcement = { buildingId: 'b-1', title: 'Ново', content: 'Текст', type: 'info', targetRoles: [], isPinned: false }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  it('are sent after a change is saved, and a failure does not undo it', async () => {
+    const sent: string[] = []
+    db.backend.sendMails = async (mails) => { sent.push(...mails.map((m) => m.to)) }
+    announcement.buildingId = db.state().buildings[0]!.id
+    await call(token.property_manager, 'saveAnnouncement', announcement)
+    await settle()
+    expect(sent).toContain('owner@example.bg')
+    expect(sent).not.toContain('property_manager@example.bg')
+
+    sent.length = 0
+    await call(token.owner, 'setEmails', false)
+    await call(token.property_manager, 'saveAnnouncement', announcement)
+    await ask(token.system_admin, { action: 'replaceData', state: createSampleData() })
+    await settle()
+    expect(sent.length).toBeGreaterThan(0)
+    expect(sent).not.toContain('owner@example.bg')
+
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    db.backend.sendMails = async () => { throw new Error('down') }
+    const count = db.state().announcements.length
+    await call(token.property_manager, 'saveAnnouncement', { ...announcement, buildingId: db.state().buildings[0]!.id })
+    await settle()
+    expect(db.state().announcements).toHaveLength(count + 1)
+    expect(log).toHaveBeenCalled()
+    log.mockRestore()
+  })
+
+  it('are not sent when a backup is restored', async () => {
+    const send = vi.fn(async () => {})
+    db.backend.sendMails = send
+    await ask(token.system_admin, { action: 'replaceData', state: emptyState() })
+    await ask(token.system_admin, { action: 'replaceData', state: createSampleData() })
+    await settle()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('can be tested only by the administrator, and only when they are set up', async () => {
+    await expect(ask(token.system_admin, { action: 'testEmail' })).rejects.toMatchObject({ status: 400 })
+    const send = vi.fn(async () => {})
+    db.backend.sendMails = send
+    await expect(ask(token.property_manager, { action: 'testEmail' })).rejects.toMatchObject({ status: 403 })
+    await ask(token.system_admin, { action: 'testEmail' })
+    expect(send).toHaveBeenCalledWith([expect.objectContaining({ to: 'boss@example.bg' })])
+  })
+})

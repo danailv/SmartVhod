@@ -5,6 +5,7 @@ import { PageHeader, StatCard } from '../components/common/page'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { useData, useNewFees } from '../contexts/AuthContext'
+import { bankAccounts } from '../lib/debts'
 import { run } from '../lib/run'
 import { formatCurrency, sum } from '../lib/utils'
 
@@ -16,7 +17,7 @@ export function MyFees() {
   const hasNew = useNewFees().length > 0
   // Whoever opens this page has seen them
   useEffect(() => { if (hasNew) void run('markFeesSeen', []) }, [hasNew])
-  const banks = cashAccounts.filter((a) => a.type === 'bank' && a.isActive && a.iban)
+  const banks = bankAccounts({ cashAccounts })
 
   return (
     <div className="space-y-6">

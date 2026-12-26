@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react'
-import { Download, FlaskConical, Trash2, Upload } from 'lucide-react'
+import { Download, FlaskConical, Mail, Trash2, Upload } from 'lucide-react'
 import { useConfirm } from '../components/common/confirm'
 import { PageHeader } from '../components/common/page'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
+import { useSendsEmails, useUser } from '../contexts/AuthContext'
 import { downloadText } from '../lib/export'
 import { attempt } from '../lib/run'
 import { request } from '../lib/session'
@@ -14,6 +15,8 @@ export function Settings() {
   const confirm = useConfirm()
   const fileInput = useRef<HTMLInputElement>(null)
   const [isBusy, setIsBusy] = useState(false)
+  const { user } = useUser()
+  const sendsEmails = useSendsEmails()
 
   const work = async (action: () => Promise<unknown>, success: string) => {
     setIsBusy(true)
@@ -57,6 +60,15 @@ export function Settings() {
               if (file) void restore(file)
             }} />
           </div>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader><CardTitle>Имейли</CardTitle></CardHeader>
+        <CardContent className="space-y-4 text-sm">
+          {sendsEmails ? <>
+            <p>Включени са. Собствениците получават имейл за нова такса, а всички за новите обявления и покани за събрания, които са за тях. Всеки може да ги спре от „Профил“.</p>
+            <Button variant="outline" disabled={isBusy} onClick={() => void work(() => request({ action: 'testEmail' }), `Изпратен е имейл до ${user.email}`)}><Mail /> Изпрати ми пробен имейл</Button>
+          </> : <p>Още не са настроени и нищо не се изпраща. Нужни са безплатен профил в Brevo и две настройки в Supabase.</p>}
         </CardContent>
       </Card>
       <Card>

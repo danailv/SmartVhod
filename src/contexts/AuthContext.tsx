@@ -44,6 +44,12 @@ export function useUser() {
   }
 }
 
+/** Whether an email service is set up on the server */
+export function useSendsEmails() {
+  const { session } = useAuth()
+  return session.status === 'ready' && session.sendsEmails
+}
+
 /** This month's fees that still wait to be charged, also automatic ones that could not be calculated. Empty for people who cannot charge them. */
 export function useWaitingFees() {
   const data = useData()

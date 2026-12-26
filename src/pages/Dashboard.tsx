@@ -70,7 +70,7 @@ export function Dashboard() {
         <StatCard label="Фондове" value={formatCurrency(funds)} icon={PiggyBank} to="/funds" />
         <StatCard label="Приходи този месец" value={formatCurrency(month.income)} hint={formatPeriod(period)} icon={TrendingUp} to="/reports" />
         <StatCard label="Разходи този месец" value={formatCurrency(month.expenses)} hint={formatPeriod(period)} icon={TrendingDown} to="/reports" />
-        <StatCard label="Неплатени задължения" value={formatCurrency(debt)} hint={`${overdueApartments.length} апартамента с просрочие`} icon={AlertTriangle} tone={overdueApartments.length ? 'bad' : undefined} to="/apartments?balance=overdue" />
+        <StatCard label="Неплатени задължения" value={formatCurrency(debt)} hint={`${overdueApartments.length} апартамента с просрочие`} icon={AlertTriangle} tone={overdueApartments.length ? 'bad' : undefined} to="/debts" />
         <StatCard label="Събираемост" value={charged ? formatPercent((collected / charged) * 100, 1) : '—'} hint="От всички изпратени такси" icon={Percent} to="/fees" />
       </div>
 

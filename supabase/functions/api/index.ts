@@ -1362,6 +1362,10 @@ function setUserActive(tx, id, isActive) {
 function requireAdmin(users) {
 	if (!users.some((u) => u.role === "system_admin" && u.isActive)) throw new Error("Трябва да остане поне един активен администратор.");
 }
+function setEmails(tx, isOn) {
+	const user = tx.update("users", tx.actor.id, { noEmails: isOn ? void 0 : true });
+	tx.log("update", "users", user, { newValues: { emails: isOn } });
+}
 function saveProfile(tx, data) {
 	const before = tx.get("users", tx.actor.id);
 	const user = tx.update("users", tx.actor.id, data);
@@ -1962,6 +1966,112 @@ function parseState(value) {
 		return Array.isArray(rows) && rows.every((row) => typeof row?.id === "string");
 	})) throw new Error("Файлът не е валиден архив на SmartVhod.");
 	return Object.fromEntries(keys.map((key) => [key, lists[key]]));
+}
+// src/lib/debts.ts
+const chargeName = (state, { assessment }) => `${state.feeTypes.find((f) => f.id === assessment.feeTypeId)?.name ?? "Такса"}, ${formatPeriod(assessment.period)}`;
+// src/lib/export.ts
+const escapeHtml = (value) => value.replace(/[&<>"']/g, (c) => ({
+	"&": "&amp;",
+	"<": "&lt;",
+	">": "&gt;",
+	"\"": "&quot;",
+	"'": "&#39;"
+})[c]);
+// src/server/mail.ts
+const APP_URL = "https://danailv.github.io/SmartVhod/";
+const FOOTER = "Получавате това писмо, защото имате профил в SmartVhod. Можете да спрете имейлите от „Профил“.";
+const meetingTime = new Intl.DateTimeFormat("bg-BG", {
+	timeZone: "Europe/Sofia",
+	dateStyle: "full",
+	timeStyle: "short"
+});
+/** What people should hear about after a change: fees they have to pay, announcements and invitations to meetings */
+function newMails(before, after, actorId) {
+	const added = (old, rows) => {
+		const known = new Set(old.map((row) => row.id));
+		return new Set(rows.filter((row) => !known.has(row.id)).map((row) => row.id));
+	};
+	const items = added(before.assessmentItems, after.assessmentItems);
+	const announcements = added(before.announcements, after.announcements);
+	if (!items.size && !announcements.size) return [];
+	const ledger = getLedger(after);
+	return after.users.flatMap((user) => {
+		if (!user.isActive || user.request || user.mustChangePassword || user.noEmails) return [];
+		const visible = scopeState(after, user);
+		const mails = [];
+		const fees = user.role !== "owner" ? [] : visible.assessmentItems.flatMap((item) => {
+			const assessment = visible.assessments.find((a) => a.id === item.assessmentId);
+			const due = itemDue(ledger, item);
+			return items.has(item.id) && assessment?.status === "published" && due > 0 ? [{
+				item,
+				assessment,
+				due
+			}] : [];
+		});
+		if (fees.length) {
+			const total = formatCurrency(sum(fees, (f) => f.due));
+			mails.push({
+				to: user.email,
+				path: "my-fees",
+				subject: fees.length === 1 ? `Нова такса: ${chargeName(visible, fees[0])}, ${total}` : `Нови такси за ${total}`,
+				text: [...fees.map((f) => `Ап. ${visible.apartments.find((a) => a.id === f.item.apartmentId)?.number}: ${chargeName(visible, f)}, ${formatCurrency(f.due)}, срок ${formatDate(f.assessment.dueDate)}`), ...fees.length > 1 ? [`Общо: ${total}`] : []].join("\n")
+			});
+		}
+		for (const a of visible.announcements) {
+			if (!announcements.has(a.id) || user.id === actorId || a.targetRoles.length && !a.targetRoles.includes(user.role)) continue;
+			const meeting = a.type === "meeting" ? visible.meetings.find((m) => m.scheduledAt === a.expiresAt && a.title.endsWith(m.title)) : void 0;
+			mails.push({
+				to: user.email,
+				path: meeting ? `meetings/${meeting.id}` : "announcements",
+				subject: a.title,
+				text: [...meeting ? [`Кога: ${meetingTime.format(new Date(meeting.scheduledAt))}`, ""] : [], a.content].join("\n")
+			});
+		}
+		return mails;
+	});
+}
+const toText = (mail) => `${mail.text}\n\n${APP_URL}#/${mail.path}\n\n${FOOTER}`;
+const toHtml = (mail) => `<!doctype html><html lang="bg"><body style="margin:0;padding:24px;font:16px/1.5 system-ui,sans-serif;color:#0f172a">
+<h1 style="font-size:20px;margin:0 0 16px">${escapeHtml(mail.subject)}</h1>
+<p style="margin:0 0 24px;white-space:pre-line">${escapeHtml(mail.text).replace(/\n/g, "<br>")}</p>
+<p style="margin:0 0 24px"><a href="${APP_URL}#/${mail.path}" style="background:#1e3a5f;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none">Отвори SmartVhod</a></p>
+<p style="margin:0;font-size:13px;color:#5b6b80">${FOOTER}</p></body></html>`;
+/** The email service did not accept the messages. */
+var MailError = class extends TypeError {};
+const PER_REQUEST = 500;
+/** Sends through Brevo, https://developers.brevo.com/reference/send-transac-email. Every person gets a message of their own. */
+function brevo(apiKey, from) {
+	return async (mails) => {
+		for (let i = 0; i < mails.length; i += PER_REQUEST) {
+			const part = mails.slice(i, i + PER_REQUEST);
+			const version = (mail) => ({
+				subject: mail.subject,
+				htmlContent: toHtml(mail),
+				textContent: toText(mail)
+			});
+			const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+				method: "POST",
+				headers: {
+					"api-key": apiKey,
+					"Content-Type": "application/json",
+					Accept: "application/json"
+				},
+				body: JSON.stringify({
+					sender: {
+						email: from,
+						name: "SmartVhod"
+					},
+					replyTo: { email: from },
+					...version(part[0]),
+					messageVersions: part.map((mail) => ({
+						to: [{ email: mail.to }],
+						...version(mail)
+					}))
+				})
+			});
+			if (!response.ok) throw new MailError(`${response.status} ${(await response.text()).slice(0, 300)}`);
+		}
+	};
 }
 // src/lib/admin.ts
 /**
@@ -2903,6 +3013,11 @@ const OPERATIONS = {
 		args: z.tuple([id$1, flag]),
 		run: setUserActive
 	}),
+	setEmails: entry({
+		allowed: () => true,
+		args: z.tuple([flag]),
+		run: setEmails
+	}),
 	saveProfile: entry({
 		allowed: () => true,
 		args: z.tuple([object({
@@ -2977,6 +3092,7 @@ const request = z.discriminatedUnion("action", [
 		current: z.string().max(200).optional(),
 		password
 	}),
+	z.object({ action: z.literal("testEmail") }),
 	z.object({ action: z.literal("exportData") }),
 	z.object({
 		action: z.literal("replaceData"),
@@ -3071,7 +3187,7 @@ async function handle(backend, token, body) {
 		if (!canEdit(currentUser(snapshot.state).role, "users")) throw new ApiError(403, "Нямате право на това действие.");
 	};
 	/** Runs a change on the newest data. When someone else saves in between, it runs again on their result. */
-	async function change(operation, files) {
+	async function change(operation, { files, notify } = {}) {
 		for (let attempt = 0; attempt < 8; attempt++) {
 			if (attempt) {
 				await new Promise((resolve) => setTimeout(resolve, Math.random() * 60 * attempt));
@@ -3084,6 +3200,7 @@ async function handle(backend, token, body) {
 			if (files) changes.files = files(value);
 			if (!changes.upserts.length && !changes.removals.length) return value;
 			if (await backend.commit(snapshot.version, changes)) {
+				if (notify) sendNews(backend, snapshot.state, state, user.id);
 				snapshot = {
 					version: snapshot.version + 1,
 					state
@@ -3107,7 +3224,8 @@ async function handle(backend, token, body) {
 			login: {
 				google: login.google,
 				hasPassword: login.hasPassword
-			}
+			},
+			sendsEmails: !!backend.sendMails
 		};
 	};
 	const user = currentUser(snapshot.state);
@@ -3119,7 +3237,7 @@ async function handle(backend, token, body) {
 		const system = new Tx(tx.state, SYSTEM);
 		addMonthlyExpenses(system);
 		addAutomaticCharges(system);
-	});
+	}, { notify: true });
 	if (user.mustChangePassword && input.action !== "load" && input.action !== "changePassword") throw new ApiError(403, "Първо сменете временната си парола.");
 	switch (input.action) {
 		case "load":
@@ -3134,15 +3252,15 @@ async function handle(backend, token, body) {
 				if (!operation.allowed(me)) throw new ApiError(403, "Нямате право на това действие.");
 				if (operation.check && !operation.check(scopeState(tx.state, me), args.data)) throw new ApiError(403, "Нямате достъп до този запис.");
 				return operation.run(tx, ...args.data);
-			}));
+			}, { notify: true }));
 		}
 		case "uploadDocument": return reply(await change((tx, me) => {
 			if (!canEdit(me.role, "documents")) throw new ApiError(403, "Нямате право на това действие.");
 			return addDocument(tx, input.data);
-		}, (document) => [{
+		}, { files: (document) => [{
 			id: document.id,
 			content: input.content
-		}]));
+		}] }));
 		case "readDocument": {
 			if (!scopeState(snapshot.state, user).documents.some((d) => d.id === input.id)) throw new ApiError(404, "Документът не е намерен.");
 			const file = await backend.readFile(input.id);
@@ -3240,6 +3358,21 @@ async function handle(backend, token, body) {
 				tx.log("update", "users", changed, { newValues: { password: "сменена" } });
 			});
 			return reply();
+		case "testEmail":
+			requireAdmin();
+			if (!backend.sendMails) throw new ApiError(400, "Имейлите още не са настроени в Supabase.");
+			try {
+				await backend.sendMails([{
+					to: user.email,
+					subject: "Пробен имейл от SmartVhod",
+					text: "Имейлите работят. Собствениците и живущите ще получават новите такси, обявления и покани за събрания.",
+					path: "settings"
+				}]);
+			} catch (error) {
+				console.error(error);
+				throw new ApiError(400, error instanceof MailError ? `Brevo не прие имейла: ${error.message}` : "Няма връзка с Brevo. Опитайте отново.");
+			}
+			return reply();
 		case "exportData":
 			requireAdmin();
 			return { value: snapshot.state };
@@ -3277,10 +3410,18 @@ async function handle(backend, token, body) {
 					id: me.id,
 					name: "Всички данни са заменени"
 				});
-			}, () => files);
+			}, { files: () => files });
 			return reply();
 		}
 	}
+}
+/** Sends the emails after the change is saved. The person does not wait for them, and a failure does not undo the change. */
+function sendNews(backend, before, after, actorId) {
+	const work = (async () => {
+		const mails = backend.sendMails ? newMails(before, after, actorId) : [];
+		if (mails.length) await backend.sendMails(mails);
+	})().catch((error) => console.error(error));
+	globalThis.EdgeRuntime?.waitUntil(work);
 }
 /** Whoever creates the project adds one login in the Supabase dashboard. That person becomes the administrator. */
 async function createFirstAdmin(backend, login) {
@@ -3460,4 +3601,7 @@ function supabaseBackend(url, key) {
 // src/server/index.ts
 const key = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}").default ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 const backend = supabaseBackend(Deno.env.get("SUPABASE_URL"), key);
+const mailKey = Deno.env.get("BREVO_API_KEY")?.trim();
+const mailFrom = Deno.env.get("EMAIL_FROM")?.trim();
+if (mailKey && mailFrom) backend.sendMails = brevo(mailKey, mailFrom);
 Deno.serve((request) => serve(backend, request));

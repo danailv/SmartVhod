@@ -27,7 +27,7 @@ function cleanAddress() {
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storageKey: 'smartvhod-session', flowType: 'pkce' } })
 
-interface Loaded { version: number; userId: string; state: AppState; login: { google: boolean; hasPassword: boolean } }
+interface Loaded { version: number; userId: string; state: AppState; login: { google: boolean; hasPassword: boolean }; sendsEmails: boolean }
 export type Session =
   | { status: 'loading' }
   | { status: 'signedOut'; message?: string }
@@ -85,7 +85,7 @@ export async function request<T = unknown>(body: ApiRequest): Promise<T> {
   if (result.newcomer && isCurrent) publish({ status: 'newcomer', ...result.newcomer })
   if (result.state && result.userId && result.version !== undefined && isCurrent) {
     // The site can be newer than the server part and know lists that the answer does not have yet
-    publish({ status: 'ready', version: result.version, userId: result.userId, state: { ...emptyState(), ...result.state }, login: result.login ?? { google: false, hasPassword: true } })
+    publish({ status: 'ready', version: result.version, userId: result.userId, state: { ...emptyState(), ...result.state }, login: result.login ?? { google: false, hasPassword: true }, sendsEmails: result.sendsEmails ?? false })
   }
   return result.value as T
 }

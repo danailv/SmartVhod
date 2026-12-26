@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { BuildingField, useBuildingOptions } from '../components/common/filters'
 import { FormCheckbox, FormGrid, FormInput, FormPage, FormSelect, FormTextarea } from '../components/common/form'
 import { NotFoundCard } from '../components/common/page'
-import { useData } from '../contexts/AuthContext'
+import { useData, useSendsEmails } from '../contexts/AuthContext'
 import { ANNOUNCEMENT_TYPE, optionsOf } from '../lib/labels'
 import { run } from '../lib/run'
 import { toDateString } from '../lib/utils'
@@ -34,6 +34,7 @@ export function AnnouncementForm() {
   const { id } = useParams()
   const navigate = useNavigate()
   const buildingOptions = useBuildingOptions()
+  const sendsEmails = useSendsEmails()
   const announcement = useData().announcements.find((a) => a.id === id)
   const form = useForm({
     resolver: zodResolver(schema),
@@ -65,6 +66,7 @@ export function AnnouncementForm() {
         <FormInput name="expiresAt" label="Показва се до (по избор)" type="date" />
       </FormGrid>
       <FormCheckbox name="isPinned" label="Закачи най-отгоре" />
+      {sendsEmails && !announcement && <p className="text-sm text-muted-foreground">Хората, за които е обявлението, ще го получат и по имейл.</p>}
     </FormPage>
   )
 }

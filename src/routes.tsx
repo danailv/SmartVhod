@@ -26,6 +26,7 @@ const FeeForm = page(() => import('./pages/FeeForm'), 'FeeForm')
 const AssessmentDetail = page(() => import('./pages/AssessmentDetail'), 'AssessmentDetail')
 const FeeDetail = page(() => import('./pages/FeeDetail'), 'FeeDetail')
 const FeeSend = page(() => import('./pages/FeeSend'), 'FeeSend')
+const Debts = page(() => import('./pages/Debts'), 'Debts')
 const Payments = page(() => import('./pages/Payments'), 'Payments')
 const PaymentDetail = page(() => import('./pages/PaymentDetail'), 'PaymentDetail')
 const PaymentForm = page(() => import('./pages/PaymentForm'), 'PaymentForm')
@@ -145,6 +146,7 @@ const router = createHashRouter([
       view('fees/sent/:id', 'assessments', <AssessmentDetail />),
       // The old address, for saved links
       { path: 'assessments/*', element: <Navigate to="/fees" replace /> },
+      view('debts', 'payments', <Debts />),
       view('payments', 'payments', <Payments />),
       edit('payments/new', 'payments', <PaymentForm />),
       view('payments/:id', 'payments', <PaymentDetail />),

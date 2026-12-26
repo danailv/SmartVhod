@@ -2,12 +2,13 @@ import { FormProvider, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { FormInput } from '../components/common/form'
+import { InstallCard } from '../components/common/install'
 import { PasswordForm } from '../components/common/password-form'
 import { DetailList, PageHeader } from '../components/common/page'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Switch } from '../components/ui/switch'
-import { useAuth, useData, useUser } from '../contexts/AuthContext'
+import { useAuth, useData, useSendsEmails, useUser } from '../contexts/AuthContext'
 import { ROLE } from '../lib/labels'
 import { run } from '../lib/run'
 import { useTheme } from '../lib/theme'
@@ -20,6 +21,7 @@ export function Profile() {
   const { session } = useAuth()
   const { buildings } = useData()
   const { dark, setDark } = useTheme()
+  const sendsEmails = useSendsEmails()
   const form = useForm({ resolver: zodResolver(schema), defaultValues: { name: user.name, phone: user.phone ?? '' } })
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -41,6 +43,16 @@ export function Profile() {
         <CardHeader><CardTitle>Парола</CardTitle></CardHeader>
         <CardContent>{session.status === 'ready' && !session.login.hasPassword ? <p className="text-sm text-muted-foreground">Влизате с Google и не ви трябва парола за SmartVhod.</p> : <PasswordForm />}</CardContent>
       </Card>
+      {sendsEmails && (
+        <Card>
+          <CardHeader><CardTitle>Известия</CardTitle></CardHeader>
+          <CardContent><label className="flex items-center justify-between gap-4 text-sm font-medium">
+            <span>Имейли от сградата<span className="block font-normal text-muted-foreground">{user.role === 'owner' ? 'За нови такси, обявления и покани за събрания.' : 'За нови обявления и покани за събрания.'}</span></span>
+            <Switch checked={!user.noEmails} onCheckedChange={(isOn) => void run('setEmails', [isOn], isOn ? 'Ще получавате имейли' : 'Имейлите са спрени')} />
+          </label></CardContent>
+        </Card>
+      )}
+      <InstallCard />
       <Card>
         <CardHeader><CardTitle>Изглед</CardTitle></CardHeader>
         <CardContent><label className="flex items-center justify-between gap-4 text-sm font-medium">Тъмна тема<Switch checked={dark} onCheckedChange={setDark} /></label></CardContent>
