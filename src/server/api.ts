@@ -4,7 +4,7 @@ import { addAutomaticCharges, addDocument, addMonthlyExpenses, approveUser, hasC
 import { canEdit } from '../lib/permissions'
 import { scopeState } from '../lib/scope'
 import { applyOperation, emptyState, parseState, Tx, type Actor } from '../lib/tx'
-import { accessRequest, documentInput, OPERATIONS, password, userInput, type OperationName } from './registry'
+import { accessRequest, documentInput, newOwner, OPERATIONS, password, userInput, type OperationName } from './registry'
 
 type Json = Record<string, unknown>
 export interface Snapshot { version: number; state: AppState }
@@ -61,7 +61,7 @@ const request = z.discriminatedUnion('action', [
   z.object({ action: z.literal('readDocument'), id }),
   z.object({ action: z.literal('createUser'), data: userInput, password }),
   z.object({ action: z.literal('updateUser'), id, data: userInput }),
-  z.object({ action: z.literal('approveUser'), id, data: userInput }),
+  z.object({ action: z.literal('approveUser'), id, data: userInput, newOwner: newOwner.optional() }),
   z.object({ action: z.literal('rejectUser'), id }),
   z.object({ action: z.literal('resetPassword'), id, password }),
   z.object({ action: z.literal('changePassword'), current: z.string().max(200).optional(), password }),
@@ -272,7 +272,7 @@ export async function handle(backend: Backend, token: string, body: unknown): Pr
         if (!canEdit(me.role, 'users')) throw new ApiError(403, 'Нямате право на това действие.')
         const { email } = tx.get('users', input.id)
         // The email is the login, so approving does not change it
-        return approveUser(tx, input.id, { ...input.data, email, buildingIds: tx.state.buildings.map((b) => b.id), isActive: true })
+        return approveUser(tx, input.id, { ...input.data, email, buildingIds: tx.state.buildings.map((b) => b.id), isActive: true }, input.newOwner)
       }))
     }
 

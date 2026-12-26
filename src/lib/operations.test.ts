@@ -545,3 +545,10 @@ describe('storage and demo data', () => {
     expect(JSON.stringify(state).length).toBeLessThan(2_000_000)
   })
 })
+
+it('suggests the free share of an apartment, or an equal one', () => {
+  const suggest = (...shares: number[]) => ops.suggestedShare(shares.map((share) => ({ share })))
+  expect([suggest(), suggest(100), suggest(40), suggest(50, 50), suggest(33.33, 33.33, 33.33)]).toEqual([100, 50, 60, 33.33, 25])
+  expect(ops.sharesAfter([{ share: 70 }, { share: 30 }], 50).map((x) => x.share)).toEqual([35, 15])
+  expect(ops.sharesAfter([{ share: 40 }], 60).map((x) => x.share)).toEqual([40])
+})
