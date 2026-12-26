@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { FormCheckbox, FormGrid, FormInput, FormPage, FormSelect } from '../components/common/form'
 import { Button } from '../components/ui/button'
 import { useData } from '../contexts/AuthContext'
+import { accountFor } from '../lib/debts'
 import { PAYMENT_METHOD, optionsOf } from '../lib/labels'
 import { openCharges } from '../lib/operations'
 import { run } from '../lib/run'
@@ -36,18 +37,15 @@ export function PaymentForm() {
     const buildingId = data.apartments.find((a) => a.id === apartmentId)?.buildingId
     return data.cashAccounts.filter((a) => a.buildingId === buildingId && a.isActive)
   }
-  // Cash goes to a cash box, everything else to a bank account
-  const accountFor = (apartmentId: string, method: PaymentMethod) => {
-    const accounts = accountsOf(apartmentId)
-    return (accounts.find((a) => a.type === (method === 'cash' ? 'cash' : 'bank')) ?? accounts[0])?.id ?? ''
-  }
+  const accountIdFor = (apartmentId: string, method: PaymentMethod) =>
+    accountFor(data, data.apartments.find((a) => a.id === apartmentId)?.buildingId, method)?.id ?? ''
 
   const initial = data.apartments.some((a) => a.id === params.get('apartment')) ? params.get('apartment')! : ''
   const form = useForm({
     resolver: zodResolver(schema),
     defaultValues: {
       apartmentId: initial, payerName: initial && payerOf(initial), amount: '' as unknown, paymentDate: today(), paymentMethod: 'cash' as const,
-      cashAccountId: initial && accountFor(initial, 'cash'), reference: '', manual: false, allocations: {} as Record<string, unknown>,
+      cashAccountId: initial && accountIdFor(initial, 'cash'), reference: '', manual: false, allocations: {} as Record<string, unknown>,
     },
   })
   const { control, setValue, getValues } = form
@@ -85,7 +83,7 @@ export function PaymentForm() {
           options={[...data.apartments].sort(byNumber).map((a) => ({ value: a.id, label: [a.number, payerOf(a.id), data.buildings.length > 1 && data.buildings.find((b) => b.id === a.buildingId)?.name].filter(Boolean).join(', ') }))}
           onChange={(id) => {
             setValue('payerName', payerOf(id), { shouldValidate: true })
-            setValue('cashAccountId', accountFor(id, getValues('paymentMethod')))
+            setValue('cashAccountId', accountIdFor(id, getValues('paymentMethod')))
             setValue('allocations', {})
           }}
         />
@@ -95,7 +93,7 @@ export function PaymentForm() {
           {due > 0 && <Button type="button" variant="link" size="sm" className="h-auto px-0 pt-1.5" onClick={() => setValue('amount', euros(due), { shouldValidate: true })}>Цялото задължение: {formatCurrency(due)}</Button>}
         </div>
         <FormInput name="paymentDate" label="Дата" type="date" max={today()} />
-        <FormSelect name="paymentMethod" label="Начин на плащане" options={optionsOf(PAYMENT_METHOD)} onChange={(method) => setValue('cashAccountId', accountFor(getValues('apartmentId'), method as PaymentMethod))} />
+        <FormSelect name="paymentMethod" label="Начин на плащане" options={optionsOf(PAYMENT_METHOD)} onChange={(method) => setValue('cashAccountId', accountIdFor(getValues('apartmentId'), method as PaymentMethod))} />
         <FormSelect name="cashAccountId" label="Постъпва в" disabled={!apartmentId} options={accountsOf(apartmentId).map((a) => ({ value: a.id, label: a.name }))} />
         <FormInput name="reference" label="Основание (по избор)" />
       </FormGrid>

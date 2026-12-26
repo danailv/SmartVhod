@@ -4,6 +4,7 @@ import { addAutomaticCharges, addDocument, addMonthlyExpenses, approveUser, hasC
 import { canEdit } from '../lib/permissions'
 import { scopeState } from '../lib/scope'
 import { applyOperation, emptyState, parseState, Tx, type Actor } from '../lib/tx'
+import { MailError, newMails, type Mail } from './mail'
 import { accessRequest, documentInput, newOwner, OPERATIONS, password, userInput, type OperationName } from './registry'
 
 type Json = Record<string, unknown>
@@ -39,6 +40,8 @@ export interface Backend {
   updateLogin(id: string, change: { email?: string; password?: string }): Promise<void>
   deleteLogin(id: string): Promise<void>
   checkPassword(email: string, password: string): Promise<boolean>
+  /** Missing until an email service is set up */
+  sendMails?(mails: Mail[]): Promise<void>
 }
 
 /** An error whose message is meant for the user */
@@ -65,6 +68,7 @@ const request = z.discriminatedUnion('action', [
   z.object({ action: z.literal('rejectUser'), id }),
   z.object({ action: z.literal('resetPassword'), id, password }),
   z.object({ action: z.literal('changePassword'), current: z.string().max(200).optional(), password }),
+  z.object({ action: z.literal('testEmail') }),
   z.object({ action: z.literal('exportData') }),
   z.object({ action: z.literal('replaceData'), state: z.unknown() }),
 ])
@@ -143,7 +147,7 @@ export async function handle(backend: Backend, token: string, body: unknown): Pr
   }
 
   /** Runs a change on the newest data. When someone else saves in between, it runs again on their result. */
-  async function change<T>(operation: (tx: Tx, user: User) => T, files?: (value: T) => Changes['files']): Promise<T> {
+  async function change<T>(operation: (tx: Tx, user: User) => T, { files, notify }: { files?: (value: T) => Changes['files']; notify?: boolean } = {}): Promise<T> {
     for (let attempt = 0; attempt < 8; attempt++) {
       if (attempt) {
         await new Promise((resolve) => setTimeout(resolve, Math.random() * 60 * attempt))
@@ -156,6 +160,7 @@ export async function handle(backend: Backend, token: string, body: unknown): Pr
       if (files) changes.files = files(value)
       if (!changes.upserts.length && !changes.removals.length) return value
       if (await backend.commit(snapshot.version, changes)) {
+        if (notify) sendNews(backend, snapshot.state, state, user.id)
         snapshot = { version: snapshot.version + 1, state }
         return value
       }
@@ -167,7 +172,7 @@ export async function handle(backend: Backend, token: string, body: unknown): Pr
     const user = currentUser(snapshot.state)
     // Until the administrator approves and the temporary password is changed, the data stays closed
     const state = user.request || user.mustChangePassword ? { ...emptyState(), users: [user] } : scopeState(snapshot.state, user)
-    return { version: snapshot.version, userId: user.id, state, value, login: { google: login.google, hasPassword: login.hasPassword } }
+    return { version: snapshot.version, userId: user.id, state, value, login: { google: login.google, hasPassword: login.hasPassword }, sendsEmails: !!backend.sendMails }
   }
 
   const user = currentUser(snapshot.state)
@@ -181,7 +186,7 @@ export async function handle(backend: Backend, token: string, body: unknown): Pr
       const system = new Tx(tx.state, SYSTEM)
       addMonthlyExpenses(system)
       addAutomaticCharges(system)
-    })
+    }, { notify: true })
   }
   if (user.mustChangePassword && input.action !== 'load' && input.action !== 'changePassword') throw new ApiError(403, 'Първо сменете временната си парола.')
 
@@ -208,14 +213,14 @@ export async function handle(backend: Backend, token: string, body: unknown): Pr
         if (!operation.allowed(me)) throw new ApiError(403, 'Нямате право на това действие.')
         if (operation.check && !operation.check(scopeState(tx.state, me), args.data)) throw new ApiError(403, 'Нямате достъп до този запис.')
         return operation.run(tx, ...args.data)
-      }))
+      }, { notify: true }))
     }
 
     case 'uploadDocument':
       return reply(await change((tx, me) => {
         if (!canEdit(me.role, 'documents')) throw new ApiError(403, 'Нямате право на това действие.')
         return addDocument(tx, input.data)
-      }, (document) => [{ id: document.id, content: input.content }]))
+      }, { files: (document) => [{ id: document.id, content: input.content }] }))
 
     case 'readDocument': {
       if (!scopeState(snapshot.state, user).documents.some((d) => d.id === input.id)) throw new ApiError(404, 'Документът не е намерен.')
@@ -312,6 +317,19 @@ export async function handle(backend: Backend, token: string, body: unknown): Pr
       })
       return reply()
 
+    case 'testEmail': {
+      requireAdmin()
+      if (!backend.sendMails) throw new ApiError(400, 'Имейлите още не са настроени в Supabase.')
+      try {
+        await backend.sendMails([{ to: user.email, subject: 'Пробен имейл от SmartVhod', text: 'Имейлите работят. Собствениците и живущите ще получават новите такси, обявления и покани за събрания.', path: 'settings' }])
+      } catch (error) {
+        console.error(error)
+        // Only the administrator sees this, and they are the one who can fix it
+        throw new ApiError(400, error instanceof MailError ? `Brevo не прие имейла: ${error.message}` : 'Няма връзка с Brevo. Опитайте отново.')
+      }
+      return reply()
+    }
+
     case 'exportData':
       requireAdmin()
       return { value: snapshot.state }
@@ -339,10 +357,20 @@ export async function handle(backend: Backend, token: string, body: unknown): Pr
           buildings: next.buildings.map((b) => (b.managerId && !known.has(b.managerId) ? { ...b, managerId: undefined } : b)),
         })
         tx.log('update', 'session', { id: me.id, name: 'Всички данни са заменени' })
-      }, () => files)
+      }, { files: () => files })
       return reply()
     }
   }
+}
+
+/** Sends the emails after the change is saved. The person does not wait for them, and a failure does not undo the change. */
+function sendNews(backend: Backend, before: AppState, after: AppState, actorId: string) {
+  const work = (async () => {
+    const mails = backend.sendMails ? newMails(before, after, actorId) : []
+    if (mails.length) await backend.sendMails!(mails)
+  })().catch((error: unknown) => console.error(error))
+  // Supabase stops the function after the answer, unless it is told to wait
+  ;(globalThis as { EdgeRuntime?: { waitUntil(work: Promise<unknown>): void } }).EdgeRuntime?.waitUntil(work)
 }
 
 /** Whoever creates the project adds one login in the Supabase dashboard. That person becomes the administrator. */

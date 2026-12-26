@@ -1099,6 +1099,11 @@ function requireAdmin(users: User[]) {
   if (!users.some((u) => u.role === 'system_admin' && u.isActive)) throw new Error('Трябва да остане поне един активен администратор.')
 }
 
+export function setEmails(tx: Tx, isOn: boolean) {
+  const user = tx.update('users', tx.actor.id, { noEmails: isOn ? undefined : true })
+  tx.log('update', 'users', user, { newValues: { emails: isOn } })
+}
+
 export function saveProfile(tx: Tx, data: { name: string; phone?: string }) {
   const before = tx.get('users', tx.actor.id)
   const user = tx.update('users', tx.actor.id, data)

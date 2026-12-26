@@ -27,6 +27,8 @@ export interface User extends Base {
   isActive: boolean
   /** When the owner last looked at the fees. Newer ones are announced. */
   feesSeenAt?: string
+  /** Set when the user does not want emails */
+  noEmails?: boolean
   /** Id of the login in Supabase */
   authId?: string
   /** Set while the user still has the temporary password */

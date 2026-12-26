@@ -182,6 +182,7 @@ export const OPERATIONS = {
   repairData: entry({ allowed: editor('users'), args: z.tuple([]), run: admin.repairData }),
 
   setUserActive: entry({ allowed: editor('users'), args: z.tuple([id, flag]), run: ops.setUserActive }),
+  setEmails: entry({ allowed: () => true, args: z.tuple([flag]), run: ops.setEmails }),
   saveProfile: entry({ allowed: () => true, args: z.tuple([object({ name: required, phone: optional(line) })]), run: ops.saveProfile }),
 }
 
